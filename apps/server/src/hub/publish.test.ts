@@ -616,7 +616,6 @@ describe('checks and «Отправить»', () => {
       sent: { by: { name: 'Диана' } },
     })
     expect(after.verdict).toMatchObject({ level: 'scheduled', word: 'отправлено' })
-    expect(after.verdict.reason).toContain('Hub поставит в расписание за 7 дней до выхода')
     expect(after.hub).toMatchObject({ can_send: false, can_prepare: false, can_cancel: true })
     const again = await command(row.id, 'send', diana.session, { version: 1 })
     expect(again.statusCode).toBe(422)
@@ -745,7 +744,7 @@ describe('cancel', () => {
     expect(cancelled.hub?.can_prepare).toBe(true)
   })
 
-  it('after the hand-off only the owner, in Hub — the route and the work say so', async () => {
+  it('after the hand-off it is withdrawn in «Публикации» — the route and the work say so', async () => {
     const row = await put({ item_id: 'SET-074', date: day(7), time: '19:00' })
     const after = await sent(await prepared(row.id))
     // Hub hands it over before ContentOps has read the status: the work hears the refusal.
@@ -755,7 +754,7 @@ describe('cancel', () => {
     const outcome = await runRow(row.id)
     expect(outcome).toMatchObject({ state: 'failed', error_code: 'publication_handed' })
     const failed = await rowOf(row.id)
-    expect(failed.hub?.error).toContain('только владелец в Hub')
+    expect(failed.hub?.error).toContain('в «Публикациях»')
     // Once the status is read, the route refuses at once; so does «Отменить строку».
     await statuses(lora1)
     const scheduled = await rowOf(row.id)
@@ -765,7 +764,7 @@ describe('cancel', () => {
     expect(refused.statusCode).toBe(422)
     expect(refused.json()).toMatchObject({
       code: 'publication_handed',
-      message: expect.stringContaining('только владелец в Hub'),
+      message: expect.stringContaining('в «Публикациях»'),
     })
     const rowCancel = await command(row.id, 'cancel', diana.session, { reason: null })
     expect(rowCancel.statusCode).toBe(422)
@@ -784,6 +783,10 @@ describe('statuses every 10 minutes', () => {
     const failedRow = await sent(
       await prepared((await put({ item_id: 'SET-074', date: day(8), time: '22:00' })).id),
     )
+    const submittingRow = await sent(
+      await prepared((await put({ item_id: 'SET-074', date: day(13), time: '20:00' })).id),
+    )
+    hub.submit(publicationOf(submittingRow).id)
     hub.handToPlatform(publicationOf(scheduledRow).id)
     hub.handToPlatform(publicationOf(unknownRow).id)
     hub.markUnknown(publicationOf(unknownRow).id)
@@ -797,6 +800,11 @@ describe('statuses every 10 minutes', () => {
     expect(scheduled.verdict).toMatchObject({ level: 'scheduled', word: 'в расписании' })
     expect(scheduled.verdict.reason).toContain('Hub поставил в расписание Fansly 1')
     expect(scheduled.hub?.statuses_at).not.toBeNull()
+    // Hub is still taking it to the platform: «отправлено», not «в расписании», and no hand marks.
+    const submitting = await rowOf(submittingRow.id)
+    expect(submitting.hub?.publication).toMatchObject({ state: 'sent', hub_status: 'submitting' })
+    expect(submitting.verdict).toMatchObject({ level: 'scheduled', word: 'отправлено' })
+    expect(submitting.hub?.can_cancel).toBe(false)
     const unknown = await rowOf(unknownRow.id)
     expect(unknown.verdict).toMatchObject({
       level: 'cannot_verify',
@@ -817,7 +825,7 @@ describe('statuses every 10 minutes', () => {
       const { rows } = await db.execute<{ n: number }>(sql`
         SELECT count(*)::int AS n FROM action_log
          WHERE subject_kind = 'posting_plan_rows'
-           AND subject_id = ANY(${sql.param([scheduledRow.id, unknownRow.id, failedRow.id])}::uuid[])`)
+           AND subject_id = ANY(${sql.param([scheduledRow.id, unknownRow.id, failedRow.id, submittingRow.id])}::uuid[])`)
       return rows[0]?.n ?? 0
     }
     const before = await journal()

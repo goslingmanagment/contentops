@@ -8,6 +8,7 @@ import {
   type HubCheck,
   HubError,
   type HubPublication,
+  type HubPublicationQueue,
   type HubPublicationTargets,
   type HubRedeemed,
   type HubSignedIn,
@@ -185,8 +186,10 @@ class FakeHub implements HubSignin, PersonDoor {
   async customOrderStep(): Promise<never> {
     throw new Error('not this test')
   }
+  readonly listsAsked: PublicationListQuery[] = []
   async publicationList(grant: string, query: PublicationListQuery) {
     const user = this.who(grant)
+    this.listsAsked.push(query)
     return (this.publicationsOf.get(user.username) ?? []).filter(
       (one) =>
         (query.pageLabel === undefined || one.pageLabel === query.pageLabel) &&
@@ -232,9 +235,11 @@ class FakeHub implements HubSignin, PersonDoor {
         })),
     }
   }
+  /** The pages' schedules on the platform, as Hub last read them. */
+  queues: HubPublicationQueue[] = []
   async publicationQueues(grant: string) {
     this.who(grant)
-    return []
+    return this.queues
   }
   readonly actions: string[] = []
   async publicationApprove(grant: string, items: { id: number; version: number }[]) {
@@ -620,6 +625,52 @@ describe('«Публикации» as the signed-in person', () => {
       as: kira,
     })
     expect(over.statusCode).toBe(401)
+  })
+})
+
+describe('the window of «Публикации»', () => {
+  it('reads 30 days ahead by default; posts set on the platform by hand follow the window and the status', async () => {
+    const kira = await throughHub({ id: 501, username: 'kira', role: 'content_manager' })
+    const ahead = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString()
+    const entry = (queueId: string, days: number, publicationId: number | null = null) => ({
+      queueId,
+      publishAt: ahead(days),
+      text: queueId,
+      mediaCount: 1,
+      publicationId,
+    })
+    hub.queues = [
+      {
+        pageLabel: 'lora-1',
+        platform: 'fansly',
+        readAt: ahead(0),
+        complete: true,
+        stale: false,
+        refreshRequestedAt: null,
+        lastFailure: null,
+        entries: [entry('soon', 2), entry('later', 20), entry('far', 45), entry('ours', 3, 301)],
+      },
+    ]
+    const manual = async (query: string) => {
+      const response = await call(server.app, {
+        method: 'GET',
+        url: `/api/v1/lora/publications${query}`,
+        as: kira,
+      })
+      expect(response.statusCode, response.body).toBe(200)
+      const read = PublicationsFeedSchema.parse(response.json())
+      return read.pages[0]?.queue?.manual.map((one) => one.queue_id)
+    }
+    // No window asked: 30 days ahead, for Hub's posts and for the posts set by hand alike.
+    expect(await manual('')).toEqual(['soon', 'later'])
+    const asked = hub.listsAsked.at(-1)
+    expect(Date.parse(asked?.to ?? '') - Date.parse(asked?.from ?? '')).toBe(30 * 86_400_000)
+    expect(await manual('?window=next7')).toEqual(['soon'])
+    expect(await manual('?window=all&status=scheduled')).toEqual(['soon', 'later', 'far'])
+    // A post set by hand has no Hub status: it is not a draft, nor among «Не вышли».
+    expect(await manual('?window=all&status=draft')).toEqual([])
+    expect(await manual('?status=not_out&window=last7')).toEqual([])
+    hub.queues = []
   })
 })
 

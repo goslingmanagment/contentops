@@ -123,6 +123,13 @@ export const AGENT_SEND_TEXT: Record<AgentSendReason, string> = {
   hub_findings: 'У черновика есть проверки Hub — отправляет человек',
 }
 
+/**
+ * Hub has taken the publication to the platform: ContentOps no longer cancels it — the post is
+ * withdrawn from the platform's schedule in «Публикации» (SPEC §7).
+ */
+export const HANDED_TEXT =
+  'Hub уже передал публикацию в расписание площадки — снять её можно в «Публикациях»'
+
 /** OnlyFans: posts and stories only from files already in the page's vault (SPEC §7). */
 export const ONLYFANS_VAULT_ONLY =
   'OnlyFans: Hub публикует только файлы, уже лежащие в vault этой страницы, пока владелец не решит про кредиты OnlyFansAPI'

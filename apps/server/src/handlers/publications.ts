@@ -392,11 +392,23 @@ export function publicationsHandlers(services: Services): HandlerRegistry {
               : []
           const ours = new Set(settings.pages.map((page) => page.pageLabel))
           const page = query.page && ours.has(query.page) ? query.page : undefined
+          const bounds = windowOf(query.window, now)
           const base = {
             ...(page ? { pageLabel: page } : {}),
             modelSlug: slug,
-            ...windowOf(query.window, now),
+            ...bounds,
             limit: LIST_LIMIT,
+          }
+          // A post set on the platform by hand has no Hub status: it is «in the schedule», so it shows only
+          // without a status or under «scheduled», and only inside the window, as Hub's posts do (one without
+          // a time — only over all dates).
+          const showManual = !query.status || query.status === 'scheduled'
+          const from = bounds.from ? Date.parse(bounds.from) : -Infinity
+          const to = bounds.to ? Date.parse(bounds.to) : Infinity
+          const inWindow = (at: string | null) => {
+            if (at === null) return !bounds.from && !bounds.to
+            const time = Date.parse(at)
+            return time >= from && time < to
           }
           const statuses = query.status === 'not_out' ? [...NOT_OUT] : [query.status]
           const lists = await Promise.all(
@@ -434,8 +446,8 @@ export function publicationsHandlers(services: Services): HandlerRegistry {
                     stale: queue.stale,
                     refresh_requested_at: queue.refreshRequestedAt,
                     last_failure: queue.lastFailure,
-                    manual: queue.entries
-                      .filter((entry) => entry.publicationId === null)
+                    manual: (showManual ? queue.entries : [])
+                      .filter((entry) => entry.publicationId === null && inWindow(entry.publishAt))
                       .map((entry) => ({
                         queue_id: entry.queueId,
                         publish_at: entry.publishAt,

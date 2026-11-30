@@ -327,9 +327,14 @@ export class FakeHub extends FakeHttpServer {
     return p
   }
 
+  /** Hub is taking the approved publication to the platform; the platform has not confirmed it yet. */
+  submit(id: number): FakePublication {
+    return this.#hubMove(id, ['approved'], 'submitting')
+  }
+
   /** Hub sends the approved publication to the platform's schedule. */
   handToPlatform(id: number): FakePublication {
-    this.#hubMove(id, ['approved'], 'submitting')
+    this.submit(id)
     return this.#hubMove(id, ['submitting'], 'scheduled')
   }
 

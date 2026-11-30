@@ -30,7 +30,7 @@ export const PUBLICATION_STATUSES = [
 ] as const
 export type PublicationStatus = (typeof PUBLICATION_STATUSES)[number]
 
-/** Hub has handed it to the platform: only the owner takes it off, in Hub. */
+/** Hub has taken it to the platform: ContentOps no longer cancels it, it is withdrawn in «Публикации». */
 export const HANDED_TO_PLATFORM: readonly PublicationStatus[] = [
   'submitting',
   'scheduled',
@@ -45,9 +45,11 @@ export function canCancel(status: string): boolean {
 }
 
 /**
- * What the plan row shows (SPEC §7, DESIGN §5.2): «отправлено» (approved, Hub has not handed it
- * to the platform yet), «в расписании», «вышло», «не вышло: причина», «не удалось проверить —
- * решает владелец в Hub»; plus the draft and the cancelled one.
+ * What the plan row shows (SPEC §7, DESIGN §5.2): «отправлено» (approved, or Hub is handing it to
+ * the platform right now — `submitting`: the platform has not confirmed it yet), «в расписании»
+ * (the platform holds it; `processing` is the platform's own work on a post it already took),
+ * «вышло», «не вышло: причина», «не удалось проверить — решает владелец в Hub»; plus the draft and
+ * the cancelled one.
  */
 export type PublicationRowState =
   | 'draft'
@@ -63,8 +65,8 @@ export function publicationRowState(status: string): PublicationRowState {
     case 'draft':
       return 'draft'
     case 'approved':
-      return 'sent'
     case 'submitting':
+      return 'sent'
     case 'scheduled':
     case 'processing':
       return 'scheduled'

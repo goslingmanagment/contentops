@@ -99,7 +99,11 @@ function stateText(state: PlanState, row: RowRecord, publication: PublicationSta
     }
     case 'sent': {
       const by = actorRef(state.people, row.hub_sent_by)
-      return `${pastVerb('Отправил', by.gender)} ${by.name} ${when(row.hub_sent_at)} · Hub поставит в расписание за 7 дней до выхода`
+      const next =
+        row.hub_status === 'submitting'
+          ? 'Hub передаёт на площадку'
+          : 'Hub ставит в расписание площадки — обычно за несколько минут'
+      return `${pastVerb('Отправил', by.gender)} ${by.name} ${when(row.hub_sent_at)} · ${next}`
     }
     case 'scheduled':
       return `Hub поставил в расписание ${page?.label ?? row.account} на ${when(row.slot_at)}`

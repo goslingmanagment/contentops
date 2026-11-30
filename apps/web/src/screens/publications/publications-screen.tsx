@@ -55,7 +55,7 @@ export function PublicationsScreen() {
   const model = useCurrentModel()
   const navigate = useNavigate()
   const narrow = useMediaQuery('(max-width: 1319px)')
-  const window: PublicationWindow = search.window ?? (search.status ? 'all' : 'next7')
+  const window: PublicationWindow = search.window ?? (search.status ? 'all' : 'next30')
   const feed = usePublicationsFeed(model.code, { window, status: search.status, page: search.page })
   const open = search.post ?? search.publication ?? null
   const go = (next: Partial<PublicationsSearch>, replace = false) =>
