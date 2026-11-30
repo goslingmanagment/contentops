@@ -173,8 +173,9 @@ function SendDialog({ row, onClose }: { row: PlanRow; onClose: () => void }) {
             <p className="text-ink-3 text-sm">Проверки Hub прошли.</p>
           )}
           <p className="text-ink-3 text-sm">
-            Hub опубликует в {row.time ?? 'срок строки'}. Отменить можно, пока Hub не поставил
-            публикацию в расписание площадки — за 7 дней до выхода; позже — только владелец в Hub.
+            Hub опубликует в {row.time ?? 'срок строки'}. В расписание площадки Hub ставит пост
+            сразу, обычно за несколько минут. Отменить здесь можно, пока он этого не сделал; потом
+            пост снимают с расписания в «Публикациях».
           </p>
         </div>
         <DialogFooter>
@@ -223,8 +224,9 @@ export function SendManyDialog({
         <DialogHeader>
           <DialogTitle>Отправить в Hub · {formatNumber(send.length)}</DialogTitle>
           <DialogDescription>
-            ContentOps утвердит черновики, которые вы видите; отменить можно, пока Hub не поставил
-            публикацию в расписание площадки — за 7 дней до выхода.
+            ContentOps утвердит черновики, которые вы видите. Hub сразу ставит их в расписание
+            площадки: по одному в минуту на страницу, не больше 5 за 10 минут. Отменить здесь можно,
+            пока Hub не поставил пост; потом его снимают с расписания в «Публикациях».
           </DialogDescription>
         </DialogHeader>
         <div className="flex max-h-[50vh] flex-col gap-3 overflow-y-auto text-base">

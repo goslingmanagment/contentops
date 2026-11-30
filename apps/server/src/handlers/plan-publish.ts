@@ -10,7 +10,13 @@ import type { Actor, ModelScope } from '../context'
 import { ApiProblem } from '../errors'
 import type { HandlerRegistry } from '../handlers'
 import { enqueueRowWork } from '../hub/publish'
-import { AGENT_SEND_TEXT, agentSendRefusal, kindRule, replaceable } from '../hub/publish-rules'
+import {
+  AGENT_SEND_TEXT,
+  agentSendRefusal,
+  HANDED_TEXT,
+  kindRule,
+  replaceable,
+} from '../hub/publish-rules'
 import { hubView, isConfirmedLevel } from '../plan/publication-view'
 import { type RowRecord, rowById } from '../plan/records'
 import { evaluateRow, loadState, type PlanState } from '../plan/state'
@@ -29,9 +35,6 @@ import { integrationViews } from './integrations'
 
 const handed = (status: string | null) =>
   status !== null && (HANDED_TO_PLATFORM as readonly string[]).includes(status)
-
-export const HANDED_TEXT =
-  'Hub уже передал публикацию в расписание площадки — снять её может только владелец в Hub'
 
 /** A sent publication holds its row: the slot, the composition and the fields stay as sent. */
 export function assertNotSent(row: RowRecord): void {

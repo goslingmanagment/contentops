@@ -131,8 +131,8 @@ export const planRoutes = {
     success: 202,
   }),
   /**
-   * Takes ContentOps' own publication off while Hub has not handed it to the platform (7 days
-   * before it goes out); later only the owner, in Hub. The row stays in the plan.
+   * Takes ContentOps' own publication off while Hub has not handed it to the platform (minutes
+   * after the approval); later the post is withdrawn in «Публикации». The row stays in the plan.
    */
   cancelPublication: defineRoute({
     method: 'POST',

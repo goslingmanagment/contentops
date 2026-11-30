@@ -50,7 +50,7 @@ export const WINDOW_CHOICES = [
 
 /** Срезы ленты, как на экране Hub. */
 export const SEGMENTS = [
-  { value: 'all', label: 'Все', status: undefined, window: 'next7' },
+  { value: 'all', label: 'Все', status: undefined, window: 'next30' },
   { value: 'draft', label: 'Ждут утверждения', status: 'draft', window: 'all' },
   { value: 'unknown', label: 'Исход неизвестен', status: 'unknown', window: 'all' },
   { value: 'not_out', label: 'Не вышли за 7 дней', status: 'not_out', window: 'last7' },

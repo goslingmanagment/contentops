@@ -45,6 +45,7 @@ import {
   draftKey,
   FINAL_STATUSES,
   fileKey,
+  HANDED_TEXT,
   kindRule,
   ONLYFANS_VAULT_ONLY,
   replaceable,
@@ -681,10 +682,7 @@ class Run {
       publication = await this.client.cancel(id, this.context.signal)
     } catch (error) {
       if (isHubError(error, 'refused', 'publication_handed_to_platform')) {
-        throw refused(
-          'publication_handed',
-          'Hub уже передал публикацию в расписание площадки — снять её может только владелец в Hub',
-        )
+        throw refused('publication_handed', HANDED_TEXT)
       }
       if (isHubError(error, 'refused', 'publication_not_editable')) {
         throw refused('publication_not_editable', 'Эту публикацию Hub уже не отменяет')

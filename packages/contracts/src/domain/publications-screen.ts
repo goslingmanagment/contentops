@@ -126,7 +126,7 @@ export const PublicationsFeedSchema = z.object({
 export type PublicationsFeed = z.infer<typeof PublicationsFeedSchema>
 
 export const PublicationsFeedQuerySchema = z.object({
-  window: PublicationWindowSchema.default('next7'),
+  window: PublicationWindowSchema.default('next30'),
   /** Hub's status (`draft`, `unknown`…), or `not_out` — «Не вышли» (not published, rejected, missed). */
   status: z.string().max(40).optional(),
   page: z.string().max(100).optional(),

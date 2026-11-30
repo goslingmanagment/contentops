@@ -295,7 +295,10 @@ describe('cancel and statuses', () => {
     expect(publicationRowState('published')).toBe('published')
     expect(publicationRowState('not_published')).toBe('not_published')
     expect(publicationRowState('approved')).toBe('sent')
+    // Hub is still taking it to the platform: not «в расписании» until the platform has it.
+    expect(publicationRowState('submitting')).toBe('sent')
     expect(publicationRowState('scheduled')).toBe('scheduled')
+    expect(publicationRowState('processing')).toBe('scheduled')
     expect(publicationRowState('unknown')).toBe('unverified')
   })
 

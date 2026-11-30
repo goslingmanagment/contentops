@@ -32,6 +32,7 @@ const FINDING_TEXT: Record<string, string> = {
     'Hub: вилка цен страницы не задана — пост с ценой ждёт, пока её задаст владелец',
   price_out_of_range: 'Hub: цена вне вилки цен страницы',
   publish_time_past: 'Hub: время выхода уже прошло — перенесите строку',
+  publish_time_far_future: 'Hub: дата выхода больше чем через 90 дней — проверьте день и год',
   media_not_on_page: 'Hub: этого файла нет в vault страницы',
   file_of_another_model: 'Hub: файл другой модели',
   file_bytes_deleted: 'Hub: файл удалён из хранилища Hub — подготовьте заново',
