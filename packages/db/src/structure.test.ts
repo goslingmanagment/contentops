@@ -146,6 +146,7 @@ const FIXED_COLUMNS: Record<string, string[]> = {
     'draft_id',
     'kind',
     'order_id',
+    'hub_order_code',
     'item_id',
     'version_id',
   ],
