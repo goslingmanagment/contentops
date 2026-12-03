@@ -10,6 +10,7 @@ import {
 } from '@contentops/db'
 import { type ParsedLegacyPath, planLegacyImport } from '@contentops/legacy'
 import { sql } from 'drizzle-orm'
+import { settleGroups } from '../intake/group-state'
 import { mediaKindOf } from '../intake/grouping'
 import { autoAcceptGroup, IMPORT_ACTOR } from './auto-accept'
 import { attachAcceptedCustoms } from './customs'
@@ -298,6 +299,7 @@ async function writeUnit(
     groupId = (rows[0] as { id: string }).id
   }
   const archives = new Set<string>()
+  const draftsBefore = report.drafts_new
   for (const file of unit.files) {
     const revisionId = file.revisionId as string
     const { rows: existing } = await tx.execute<{
@@ -365,6 +367,8 @@ async function writeUnit(
     })
     if (created) report.unpack_queued += 1
   }
+  // New files of a decided unit open its group again: the import walks open groups only.
+  if (report.drafts_new > draftsBefore) await settleGroups(tx, modelId, [groupId])
   return groupId
 }
 

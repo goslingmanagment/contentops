@@ -12,8 +12,9 @@ import { acceptGroup, lockGroupForDecision, lockOpenDrafts, rejectGroup } from '
 import { channelOfPath } from './discover'
 import { queueMedia } from './fetch'
 import { bindFrame, ordinalOfHandle, rawFrame } from './frames'
+import { settleGroups } from './group-state'
 import { placementOf, titleFromFileName } from './grouping'
-import { ITEM_TO_DB_TYPE } from './inbox-view'
+import { ITEM_TO_DB_TYPE, LAST_MEDIA } from './inbox-view'
 import { suggestOrders } from './order-suggest'
 import { planRow } from './row-upload'
 import { acceptRowMontage } from './upload'
@@ -26,7 +27,7 @@ import { answerVideoCopy } from './video-copies'
  */
 
 /** The hub's order code: `K-12` (package N). */
-const HUB_CODE = /^K-[1-9]\d{0,15}$/
+export const HUB_CODE = /^K-[1-9]\d{0,15}$/
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -59,11 +60,17 @@ async function newManualGroup(
 }
 
 async function moveDrafts(tx: Tx, model: ModelScope, ids: readonly string[], groupId: string) {
+  const { rows } = await tx.execute<{ group_id: string }>(sql`
+    SELECT DISTINCT group_id FROM inbox_drafts
+     WHERE model_id = ${model.id}::uuid AND id = ANY (${sql.param([...ids])}::uuid[])
+       AND state <> 'resolved'`)
   await tx.execute(sql`
     UPDATE inbox_drafts SET group_id = ${groupId}::uuid, updated_at = now(),
            row_version = row_version + 1
      WHERE model_id = ${model.id}::uuid AND id = ANY (${sql.param([...ids])}::uuid[])
        AND state <> 'resolved'`)
+  // A group merged away is left with nothing to decide; one files came to is open again.
+  await settleGroups(tx, model.id, [groupId, ...rows.map((row) => row.group_id)])
 }
 
 async function bump(tx: Tx, model: ModelScope, groupId: string) {
@@ -335,17 +342,20 @@ export async function chooseOrder(
   await tx.execute(sql`
     UPDATE inbox_draft_candidates SET chosen = false, chosen_at = NULL, chosen_by = NULL
      WHERE model_id = ${model.id}::uuid AND draft_id = ANY (${sql.param([...draftIds])}::uuid[])
-       AND kind = 'order' AND chosen AND order_id IS DISTINCT FROM ${orderId}::uuid`)
+       AND kind = 'order' AND chosen
+       AND (order_id IS DISTINCT FROM ${orderId}::uuid
+            OR hub_order_code IS DISTINCT FROM ${hubCode}::text)`)
   await tx.execute(sql`
     UPDATE inbox_draft_candidates SET dismissed_at = now()
      WHERE model_id = ${model.id}::uuid AND draft_id = ANY (${sql.param([...draftIds])}::uuid[])
        AND kind = 'existing_item' AND dismissed_at IS NULL
        AND order_id IS DISTINCT FROM ${orderId}::uuid`)
-  if (orderId) {
+  if (chosen) {
     await tx.execute(sql`
       UPDATE inbox_draft_candidates SET chosen = true, chosen_at = now(), chosen_by = ${actor.id}::uuid
        WHERE model_id = ${model.id}::uuid AND draft_id = ANY (${sql.param([...draftIds])}::uuid[])
-         AND kind = 'order' AND order_id = ${orderId}::uuid
+         AND kind = 'order'
+         AND ${orderId ? sql`order_id = ${orderId}::uuid` : sql`hub_order_code = ${hubCode}`}
          AND (NOT chosen OR chosen_by IS NULL)`)
   }
   await tx.execute(sql`
@@ -548,15 +558,23 @@ export async function retryGroup(tx: Tx, model: ModelScope, groupId: string): Pr
                AND w.source_revision_id = d.source_revision_id
              ORDER BY w.created_at DESC LIMIT 1) = 'failed'`)
   const fetchFailed = new Set(gaveUp.map((row) => row.id))
+  // Drafts whose master or photo decode gave up after its attempts, with no verdict written.
+  const { rows: mediaGaveUp } = await tx.execute<{ id: string }>(sql`
+    SELECT d.id FROM inbox_drafts d ${LAST_MEDIA}
+     WHERE d.model_id = ${model.id}::uuid AND d.group_id = ${groupId}::uuid
+       AND mw.state = 'failed'`)
+  const mediaFailed = new Set(mediaGaveUp.map((row) => row.id))
   let queued = 0
   for (const draft of drafts) {
-    const failedMaster = draft.blocked_reason === 'master_failed'
+    const failedMaster = draft.blocked_reason === 'master_failed' || mediaFailed.has(draft.id)
     const vanished = draft.blocked_reason === 'source_unavailable'
     if (!failedMaster && !vanished && !fetchFailed.has(draft.id)) continue
     const attempt = `retry-${Date.now()}`
     await tx.execute(sql`
-      UPDATE inbox_drafts SET blocked_reason = NULL, error = NULL, updated_at = now(),
-             row_version = row_version + 1
+      UPDATE inbox_drafts
+         SET blocked_reason = CASE WHEN blocked_reason IN ('master_failed', 'source_unavailable')
+                                   THEN NULL ELSE blocked_reason END,
+             error = NULL, updated_at = now(), row_version = row_version + 1
        WHERE model_id = ${model.id}::uuid AND id = ${draft.id}::uuid`)
     if (failedMaster && draft.source_hex) {
       await queueMedia(

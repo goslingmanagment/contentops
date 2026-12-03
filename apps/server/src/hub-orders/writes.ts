@@ -3,6 +3,7 @@ import type {
   RetractHubDeliveryCommand,
 } from '@contentops/contracts/domain/hub-orders'
 import type { OrderPartKind } from '@contentops/contracts/domain/orders'
+import { parseDuration } from '@contentops/contracts/order-card'
 import { parseTelegramRef, telegramRefText } from '@contentops/contracts/order-link'
 import { logAction, setJournalItem, type Tx } from '@contentops/db'
 import type { HubCustomOrder, HubOrderReportBody } from '@contentops/hub'
@@ -12,7 +13,7 @@ import { instant } from '../commands'
 import type { Actor, ModelScope } from '../context'
 import { ApiProblem } from '../errors'
 import { itemFiles, type PartFile, sourceTimeOf } from '../orders/writes'
-import { deliveryExcerpt, readHubOrders } from './view'
+import { deliveryExcerpt, readHubOrders, wantsOf } from './view'
 import { enqueueHubOrders } from './work'
 
 /**
@@ -33,7 +34,7 @@ const NOT_IN_HUB = 'Сдача не дошла до Hub — отзывать т�
 export const deliveryEventRef = (id: string) => `contentops:delivery:${id}`
 export const retractionEventRef = (id: string) => `contentops:retraction:${id}`
 /** Orders past these states take no file: given to the fan, closed or cancelled in the hub. */
-const ENDED: readonly string[] = ['given', 'closed', 'cancelled']
+export const ENDED: readonly string[] = ['given', 'closed', 'cancelled']
 
 /** One order at a time: two links of one order never interleave (an advisory lock per code). */
 async function lockCode(tx: Tx, model: ModelScope, code: string): Promise<void> {
@@ -47,12 +48,6 @@ async function orderOf(tx: Tx, model: ModelScope, code: string): Promise<HubCust
     throw new ApiProblem('not_found', `Заказа ${code} в последнем чтении Hub у этой модели нет`)
   }
   return order
-}
-
-function wantsOf(order: HubCustomOrder): { video: boolean; photos: number } {
-  const video = order.card.wantsVideo !== false
-  const photos = order.card.wantsPhotos ?? 0
-  return !video && photos === 0 ? { video: false, photos: 1 } : { video, photos }
 }
 
 function messageRefOf(text: string | null | undefined): string | null {
@@ -82,6 +77,46 @@ async function sameLive(
              = (SELECT array_agg(v ORDER BY v) FROM unnest(${sql.param([...versionIds])}::uuid[]) v)
     ) AS found`)
   return rows[0]?.found === true
+}
+
+/**
+ * The video part is whole when the clips delivered for the order — the live ones and the ones
+ * about to be linked, each asset once — are as long as the card asks («6 мин» — from 5 minutes,
+ * `parseDuration`). A card without a length, or a clip of unknown length, says nothing: the part
+ * stays partial and «Снято» in Hub says the rest. Never «yes» by default — an order of several
+ * clips was «снято» after its first one.
+ */
+async function videoWhole(
+  tx: Tx,
+  model: ModelScope,
+  code: string,
+  order: HubCustomOrder,
+  adding: readonly PartFile[],
+): Promise<boolean> {
+  const wanted = order.card.duration ? parseDuration(order.card.duration) : null
+  if (wanted?.min_s == null) return false
+  const minS = wanted.min_s
+  const { rows } = await tx.execute<{ seconds: number | null }>(sql`
+    WITH clips AS (
+      SELECT e.asset_id, v.duration_ms
+        FROM hub_order_deliveries d
+        JOIN asset_manifest_entries e ON e.model_id = d.model_id AND e.manifest_id = d.manifest_id
+        JOIN asset_versions v ON v.model_id = e.model_id AND v.id = e.asset_version_id
+       WHERE d.model_id = ${model.id}::uuid AND d.order_code = ${code} AND d.part = 'video'
+         AND d.retracts_id IS NULL
+         AND NOT EXISTS (SELECT 1 FROM hub_order_deliveries r WHERE r.retracts_id = d.id)
+      UNION ALL
+      SELECT v.asset_id, v.duration_ms FROM asset_versions v
+       WHERE v.model_id = ${model.id}::uuid
+         AND v.id = ANY (${sql.param(adding.map((file) => file.version_id))}::uuid[])
+    ), per_clip AS (
+      SELECT asset_id, max(duration_ms) AS ms, bool_or(duration_ms IS NULL) AS unknown
+        FROM clips GROUP BY asset_id
+    )
+    SELECT CASE WHEN bool_or(unknown) THEN NULL ELSE sum(ms) / 1000.0 END::float8 AS seconds
+      FROM per_clip`)
+  const seconds = rows[0]?.seconds ?? null
+  return seconds !== null && seconds >= minS
 }
 
 /** Distinct photos in the live deliveries of the order, with the ones about to be linked. */
@@ -181,7 +216,9 @@ export async function linkHubDelivery(
     )
     const complete =
       body.complete ??
-      (part === 'video' ? true : (await livePhotos(tx, model, code, chosen)) >= wants.photos)
+      (part === 'video'
+        ? await videoWhole(tx, model, code, order, chosen)
+        : (await livePhotos(tx, model, code, chosen)) >= wants.photos)
     const { rows } = await tx.execute<{ id: string }>(sql`
       INSERT INTO asset_manifests (model_id, purpose, origin_item_id, entry_count, created_by)
       VALUES (${model.id}::uuid, 'submission', ${item.id}::uuid, ${chosen.length}, ${actor.id}::uuid)

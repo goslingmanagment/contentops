@@ -189,8 +189,9 @@ export const LinkHubDeliveryCommandSchema = z.object({
   /** By the files when omitted: a CUS with videos and photos gives two deliveries. */
   part: OrderPartKindSchema.nullable().optional(),
   /**
-   * The part is whole now. Omitted: video — yes; photos — when the ordered number came.
-   * Several clips ordered: `false` until the last one.
+   * The part is whole now. Omitted: video — when the clips delivered for the order are as long as
+   * the card asks (no length on the card — no: «Снято» in Hub says it); photos — when the ordered
+   * number came.
    */
   complete: z.boolean().nullable().optional(),
   /** The Telegram message that brought it: the hub keeps the delivery under it. */

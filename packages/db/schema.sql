@@ -1132,6 +1132,35 @@ CREATE TABLE public.custom_orders (
 
 ALTER TABLE public.custom_orders OWNER TO contentops_migrate;
 
+CREATE TABLE public.hub_order_deliveries (
+    model_id uuid NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    order_code text NOT NULL,
+    part text,
+    complete boolean,
+    item_id uuid,
+    item_type text DEFAULT 'CUS'::text NOT NULL,
+    manifest_id uuid,
+    message_ref text,
+    delivered_at timestamp with time zone,
+    linked_at timestamp with time zone DEFAULT now() NOT NULL,
+    linked_by uuid,
+    retracts_id uuid,
+    retract_reason text,
+    CONSTRAINT hub_order_deliveries_item_type_check CHECK ((item_type = 'CUS'::text)),
+    CONSTRAINT hub_order_deliveries_message_ref_check CHECK ((message_ref ~ '^tg:[a-z0-9_]+/[0-9]+(/[0-9]+)?$'::text)),
+    CONSTRAINT hub_order_deliveries_not_self CHECK ((retracts_id <> id)),
+    CONSTRAINT hub_order_deliveries_order_code_check CHECK ((order_code ~ '^K-[1-9][0-9]{0,15}$'::text)),
+    CONSTRAINT hub_order_deliveries_part_check CHECK ((part = ANY (ARRAY['video'::text, 'photos'::text]))),
+    CONSTRAINT hub_order_deliveries_shape CHECK (
+CASE
+    WHEN (retracts_id IS NULL) THEN ((num_nulls(part, complete, item_id, manifest_id, delivered_at) = 0) AND (retract_reason IS NULL))
+    ELSE ((num_nonnulls(part, complete, item_id, manifest_id, delivered_at, message_ref) = 0) AND (retract_reason IS NOT NULL))
+END)
+);
+
+ALTER TABLE public.hub_order_deliveries OWNER TO contentops_migrate;
+
 CREATE TABLE public.item_tags (
     model_id uuid NOT NULL,
     item_id uuid NOT NULL,
@@ -1317,8 +1346,9 @@ CREATE VIEW public.catalog_index WITH (security_invoker='true') AS
     i.created_at,
     i.updated_at,
     cd.order_id,
-    cd.delivered_at
-   FROM (((((((((public.content_items i
+    LEAST(cd.delivered_at, hd.delivered_at) AS delivered_at,
+    hd.order_code AS hub_order_code
+   FROM ((((((((((public.content_items i
      LEFT JOIN public.promo_channels pc ON (((pc.model_id = i.model_id) AND (pc.id = i.promo_channel_id))))
      LEFT JOIN LATERAL ( SELECT array_agg(DISTINCT COALESCE(merged.slug, t.slug) ORDER BY COALESCE(merged.slug, t.slug)) AS slugs
            FROM ((public.item_tags it
@@ -1398,6 +1428,14 @@ CREATE VIEW public.catalog_index WITH (security_invoker='true') AS
                   WHERE (r.retracts_id = d.id)))))
           ORDER BY d.delivered_at, d.id
          LIMIT 1) cd ON ((i.type = 'CUS'::text)))
+     LEFT JOIN LATERAL ( SELECT d.order_code,
+            d.delivered_at
+           FROM public.hub_order_deliveries d
+          WHERE ((d.model_id = i.model_id) AND (d.item_id = i.id) AND (d.retracts_id IS NULL) AND (NOT (EXISTS ( SELECT 1
+                   FROM public.hub_order_deliveries r
+                  WHERE (r.retracts_id = d.id)))))
+          ORDER BY d.delivered_at, d.id
+         LIMIT 1) hd ON ((i.type = 'CUS'::text)))
   WHERE (i.deleted_at IS NULL);
 
 ALTER VIEW public.catalog_index OWNER TO contentops_migrate;
@@ -1569,35 +1607,6 @@ CREATE TABLE public.hub_observations (
 );
 
 ALTER TABLE public.hub_observations OWNER TO contentops_migrate;
-
-CREATE TABLE public.hub_order_deliveries (
-    model_id uuid NOT NULL,
-    id uuid DEFAULT uuidv7() NOT NULL,
-    order_code text NOT NULL,
-    part text,
-    complete boolean,
-    item_id uuid,
-    item_type text DEFAULT 'CUS'::text NOT NULL,
-    manifest_id uuid,
-    message_ref text,
-    delivered_at timestamp with time zone,
-    linked_at timestamp with time zone DEFAULT now() NOT NULL,
-    linked_by uuid,
-    retracts_id uuid,
-    retract_reason text,
-    CONSTRAINT hub_order_deliveries_item_type_check CHECK ((item_type = 'CUS'::text)),
-    CONSTRAINT hub_order_deliveries_message_ref_check CHECK ((message_ref ~ '^tg:[a-z0-9_]+/[0-9]+(/[0-9]+)?$'::text)),
-    CONSTRAINT hub_order_deliveries_not_self CHECK ((retracts_id <> id)),
-    CONSTRAINT hub_order_deliveries_order_code_check CHECK ((order_code ~ '^K-[1-9][0-9]{0,15}$'::text)),
-    CONSTRAINT hub_order_deliveries_part_check CHECK ((part = ANY (ARRAY['video'::text, 'photos'::text]))),
-    CONSTRAINT hub_order_deliveries_shape CHECK (
-CASE
-    WHEN (retracts_id IS NULL) THEN ((num_nulls(part, complete, item_id, manifest_id, delivered_at) = 0) AND (retract_reason IS NULL))
-    ELSE ((num_nonnulls(part, complete, item_id, manifest_id, delivered_at, message_ref) = 0) AND (retract_reason IS NOT NULL))
-END)
-);
-
-ALTER TABLE public.hub_order_deliveries OWNER TO contentops_migrate;
 
 CREATE TABLE public.hub_order_reads (
     model_id uuid NOT NULL,
@@ -1843,7 +1852,10 @@ CREATE TABLE public.inbox_draft_candidates (
     chosen_by uuid,
     dismissed_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT inbox_draft_candidates_kind_check CHECK ((kind = ANY (ARRAY['order'::text, 'existing_item'::text, 'exact_duplicate'::text, 'similar_photo'::text, 'similar_video'::text, 'legacy_id'::text, 'source_parent'::text, 'content_type'::text])))
+    hub_order_code text,
+    CONSTRAINT inbox_draft_candidates_hub_order_code_check CHECK ((hub_order_code ~ '^K-[1-9][0-9]{0,15}$'::text)),
+    CONSTRAINT inbox_draft_candidates_kind_check CHECK ((kind = ANY (ARRAY['order'::text, 'existing_item'::text, 'exact_duplicate'::text, 'similar_photo'::text, 'similar_video'::text, 'legacy_id'::text, 'source_parent'::text, 'content_type'::text]))),
+    CONSTRAINT inbox_draft_candidates_one_order CHECK (((order_id IS NULL) OR (hub_order_code IS NULL)))
 );
 
 ALTER TABLE public.inbox_draft_candidates OWNER TO contentops_migrate;
@@ -2982,7 +2994,7 @@ ALTER TABLE ONLY public.idempotency_keys
     ADD CONSTRAINT idempotency_keys_principal_id_operation_key_key UNIQUE (principal_id, operation, key);
 
 ALTER TABLE ONLY public.inbox_draft_candidates
-    ADD CONSTRAINT inbox_draft_candidates_link UNIQUE NULLS NOT DISTINCT (model_id, draft_id, kind, order_id, item_id, version_id);
+    ADD CONSTRAINT inbox_draft_candidates_link UNIQUE NULLS NOT DISTINCT (model_id, draft_id, kind, order_id, hub_order_code, item_id, version_id);
 
 ALTER TABLE ONLY public.inbox_draft_candidates
     ADD CONSTRAINT inbox_draft_candidates_pkey PRIMARY KEY (model_id, id);
@@ -3569,7 +3581,7 @@ CREATE TRIGGER id_counters_fixed BEFORE UPDATE ON public.id_counters FOR EACH RO
 
 CREATE TRIGGER id_counters_journal AFTER INSERT OR DELETE OR UPDATE ON public.id_counters FOR EACH ROW EXECUTE FUNCTION public.log_row_change('model_id', 'type');
 
-CREATE TRIGGER inbox_draft_candidates_fixed BEFORE UPDATE ON public.inbox_draft_candidates FOR EACH ROW EXECUTE FUNCTION public.forbid_change('model_id', 'id', 'draft_id', 'kind', 'order_id', 'item_id', 'version_id');
+CREATE TRIGGER inbox_draft_candidates_fixed BEFORE UPDATE ON public.inbox_draft_candidates FOR EACH ROW EXECUTE FUNCTION public.forbid_change('model_id', 'id', 'draft_id', 'kind', 'order_id', 'hub_order_code', 'item_id', 'version_id');
 
 CREATE TRIGGER inbox_draft_candidates_journal AFTER INSERT OR DELETE OR UPDATE ON public.inbox_draft_candidates FOR EACH ROW EXECUTE FUNCTION public.log_row_change('model_id', 'id');
 
@@ -4527,6 +4539,8 @@ GRANT SELECT,INSERT,UPDATE ON TABLE public.blobs TO contentops_app;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.custom_orders TO contentops_app;
 
+GRANT SELECT,INSERT ON TABLE public.hub_order_deliveries TO contentops_app;
+
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.item_tags TO contentops_app;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.promo_channels TO contentops_app;
@@ -4558,8 +4572,6 @@ GRANT SELECT,USAGE ON SEQUENCE public.hub_agent_calls_id_seq TO contentops_app;
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.hub_matters TO contentops_app;
 
 GRANT SELECT,INSERT ON TABLE public.hub_observations TO contentops_app;
-
-GRANT SELECT,INSERT ON TABLE public.hub_order_deliveries TO contentops_app;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.hub_order_reads TO contentops_app;
 

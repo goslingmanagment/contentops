@@ -8,7 +8,8 @@ import { type DbItemType, type ItemRow, publicIdOfRow } from './ids'
 
 /**
  * What holds an object in place (SPEC §4.1): plan rows (cancelled ones too — they are history),
- * live deliveries of an order, references from promo collections and placements. A placement is
+ * live deliveries of an order (of the archive or of Hub), references from promo collections and
+ * placements. A placement is
  * one of three kinds by the evidence standing on it:
  *
  * - a candidate of the history pass of Hub (`cand:hist:…`) and nothing else — it never holds:
@@ -158,6 +159,12 @@ export async function holdsOf(
              WHERE d.model_id = ${model.id}::uuid AND d.item_id = ${item.id}::uuid
                AND NOT EXISTS (SELECT 1 FROM custom_order_deliveries r
                                 WHERE r.model_id = d.model_id AND r.retracts_id = d.id))
+           -- A delivery to a hub order holds it the same (package N): Hub was told of this object.
+           + (SELECT count(*)::int FROM hub_order_deliveries d
+               WHERE d.model_id = ${model.id}::uuid AND d.item_id = ${item.id}::uuid
+                 AND d.retracts_id IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM hub_order_deliveries r
+                                  WHERE r.model_id = d.model_id AND r.retracts_id = d.id))
              AS deliveries`)
   const counts = rows[0] ?? { promo: 0, plan: 0, deliveries: 0 }
   return { ...counts, placements: await placementsOf(tx, model, item, pages) }

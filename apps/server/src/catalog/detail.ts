@@ -14,7 +14,7 @@ import type { Queryable } from '@contentops/db'
 import { sql } from 'drizzle-orm'
 import { instant } from '../commands'
 import type { ModelScope } from '../context'
-import { itemHubOrder } from '../hub-orders/view'
+import { hubOrderDone, itemHubOrder } from '../hub-orders/view'
 import { mediaPreviews } from '../media/previews'
 import { itemOrderSummary } from '../orders/view'
 import { loadState } from '../plan/state'
@@ -764,6 +764,7 @@ export async function itemDetail(q: Queryable, model: ModelScope, id: string): P
   ])
   const order = item.type === 'CUS' ? await itemOrderSummary(q, model, item.id) : null
   const hubOrder = item.type === 'CUS' ? await itemHubOrder(q, model, item.id) : null
+  const hubDone = hubOrder !== null && (await hubOrderDone(q, model, item.id))
   const plan = await loadState(q, model, { rows: sql`AND r.item_id = ${item.id}::uuid` })
   const versionsPlaced = versionPlacements(plan, item.id)
   return {
@@ -791,10 +792,10 @@ export async function itemDetail(q: Queryable, model: ModelScope, id: string): P
         : [],
     promo: await itemPromo(q, model, item.id),
     receipts: [],
-    // A video custom without a PPV whose order is delivered and has no open revision.
+    // A video custom without a PPV whose order is delivered and has no open revision: an order
+    // of the archive, or the hub's (package N).
     ready_for_ppv:
-      order !== null &&
-      (order.state === 'delivered' || order.state === 'closed') &&
+      ((order !== null && (order.state === 'delivered' || order.state === 'closed')) || hubDone) &&
       !entry.photo_custom &&
       entry.ppv_made_as === null,
     frame_check: null,

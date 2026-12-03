@@ -173,6 +173,10 @@ describe('«Похоже на ролик» (SPEC §6.2)', () => {
              (SELECT action FROM action_log WHERE subject_id = d.id ORDER BY id DESC LIMIT 1) AS journal
         FROM inbox_drafts d WHERE d.id = ${quiet.draftId}::uuid`)
     expect(alias).toEqual([{ outcome: 'alias', journal: 'draft.copy' }])
+    // Its only file answered: the group is closed, not left open with nothing in it.
+    const { rows: closed } = await h.db.execute<{ closed: boolean }>(sql`
+      SELECT closed_at IS NOT NULL AS closed FROM inbox_groups WHERE id = ${quiet.groupId}::uuid`)
+    expect(closed).toEqual([{ closed: true }])
 
     // Another export of the same picture that is a file of its own goes on with its group.
     const second = await montage('Which do you prefer', 6300, frames(1, 4))

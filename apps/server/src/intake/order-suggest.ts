@@ -1,6 +1,9 @@
+import { parseDuration } from '@contentops/contracts/order-card'
 import type { Queryable, Tx } from '@contentops/db'
+import type { HubCustomOrder } from '@contentops/hub'
 import { sql } from 'drizzle-orm'
-import { openCustomGroups, openOrderFacts, unlinkedCustoms } from '../legacy/customs'
+import { inProduction, readHubOrders, wantsOf } from '../hub-orders/view'
+import { openCustomGroups, unlinkedCustoms } from '../legacy/customs'
 import {
   type Candidate,
   type CustomFacts,
@@ -8,27 +11,29 @@ import {
   decide,
   headSeconds,
   type MatchOptions,
+  type OrderFacts,
 } from '../legacy/customs-match'
 import { mediaKindOf } from './grouping'
 
 /**
  * Which order a new custom of «Приехало» was made for (PRD §6 п. 2, SPEC §8.2, DESIGN §2.5,
- * §6.1, §6.6). The rule is the import's (`legacy/customs-match.ts`), its words across alphabets
+ * §6.1, §6.6). The orders are the hub's in production (`K-<n>`, the last read of Hub): the home
+ * of an order is Agency Hub since package N, ContentOps' own orders are history and the rule never
+ * proposes them. The rule is the import's (`legacy/customs-match.ts`), its words across alphabets
  * («го хард» is «go hard» of the brief):
  *
  * - one order alone matches and nothing speaks against it — an identity (the model's line under
  *   the card is the file's name, the buyer is in it), or the words of the brief together with a
  *   length not shorter than ordered — the order is chosen by itself, with what matched in a hint;
  *   a person links it with «Принять как сдачу», «Принять N» leaves it alone;
- * - that order was delivered and waits for a fix — «похоже на исправление CUS-195»: «Принять как
- *   исправление» makes a new master version and closes the revision;
  * - several orders, or one by words alone without the length — ◆ «Какой заказ?»;
  * - none — no order.
  *
- * It runs when a custom is discovered, when a group becomes a custom, and when an order is made or
- * gets the model's line. What the rule said itself it says again with the new orders (a second
- * order of the same words turns a choice into a question); a person's answer — «Этот заказ»,
- * «Без заказа», an order chosen in the field — ends it for the group.
+ * It runs when a custom is discovered, when a group becomes a custom, and after every read of
+ * Hub's orders. What the rule said itself it says again with the new orders (a second order of the
+ * same words turns a choice into a question); a person's answer — «Этот заказ», «Без заказа», an
+ * order chosen in the field — ends it for the group, and so does an order of the archive the group
+ * already has (taking it off is a person's word, not the rule's).
  */
 
 const OPTIONS: MatchOptions = { acrossAlphabets: true }
@@ -40,6 +45,7 @@ interface FileRow extends Record<string, unknown> {
   title: string | null
   folder: string | null
   order_id: string | null
+  hub_code: string | null
   blocked: boolean
   path: string | null
   at: string | null
@@ -57,7 +63,10 @@ interface RuleState {
 
 interface IntakeCustom {
   groupId: string
+  /** An order of the archive (ContentOps' own, before Hub). */
   orderId: string | null
+  /** The hub's order (`K-<n>`). */
+  hubCode: string | null
   /** The ◆ «Какой заказ?» is open on its drafts. */
   blocked: boolean
   drafts: string[]
@@ -73,6 +82,7 @@ async function intakeCustoms(q: Queryable, modelId: string): Promise<IntakeCusto
   const { rows } = await q.execute<FileRow>(sql`
     SELECT g.id AS group_id, d.id AS draft_id, g.grouping, g.proposed_title AS title,
            g.evidence ->> 'path' AS folder, g.custom_order_id AS order_id,
+           g.hub_order_code AS hub_code,
            d.blocked_reason = 'ambiguous_order' AS blocked,
            d.path, r.remote_created_at::text AS at, so.resource_id,
            (SELECT max(p.duration_ms) FROM blob_probes p
@@ -105,6 +115,7 @@ async function intakeCustoms(q: Queryable, modelId: string): Promise<IntakeCusto
     return {
       groupId: first.group_id,
       orderId: first.order_id,
+      hubCode: first.hub_code,
       blocked: files.some((file) => file.blocked),
       drafts: files.map((file) => file.draft_id),
       facts: {
@@ -144,32 +155,39 @@ function chosenBy(
   return rival ? null : only
 }
 
-/** A video delivered for the order and a revision of it still open: the fix it waits for. */
-async function fixOf(
-  tx: Tx,
-  modelId: string,
-  orderId: string,
-): Promise<{ itemId: string; revisionId: string; requirement: string } | null> {
-  const { rows } = await tx.execute<{ item_id: string; revision_id: string; requirement: string }>(
-    sql`
-    SELECT d.item_id, r.id AS revision_id, r.requirement
-      FROM custom_order_deliveries d
-      JOIN custom_order_revisions r ON r.model_id = d.model_id AND r.order_id = d.order_id
-                                   AND NOT r.done
-     WHERE d.model_id = ${modelId}::uuid AND d.order_id = ${orderId}::uuid AND d.part = 'video'
-       AND d.retracts_id IS NULL
-       AND NOT EXISTS (SELECT 1 FROM custom_order_deliveries x WHERE x.retracts_id = d.id)
-     ORDER BY d.linked_at DESC, r.requested_at DESC LIMIT 1`,
-  )
-  const row = rows[0]
-  return row
-    ? { itemId: row.item_id, revisionId: row.revision_id, requirement: row.requirement }
-    : null
+/**
+ * A hub order as the rule reads an order: the task of the card, its length and parts, the buyer,
+ * the card's text and the model's lines under it (deliveries). The card came when the hub got it
+ * or, for an order the hub took over from ContentOps' archive, at its first message.
+ */
+export function hubOrderFacts(order: HubCustomOrder): OrderFacts {
+  const wants = wantsOf(order)
+  const duration = order.card.duration ? parseDuration(order.card.duration) : null
+  const times = [order.createdAt, ...order.messages.map((message) => message.at)]
+    .map((at) => (at ? Date.parse(at) : Number.NaN))
+    .filter(Number.isFinite)
+  return {
+    id: order.code,
+    buyer: order.buyer,
+    brief: order.card.task ?? order.what,
+    cardText: order.cardText || null,
+    cardAt: new Date(times.length > 0 ? Math.min(...times) : Date.now()).toISOString(),
+    minS: duration?.min_s ?? null,
+    durationRaw: order.card.duration ?? null,
+    wantsVideo: wants.video,
+    wantsPhotos: wants.photos,
+    lines: order.messages.flatMap((message) =>
+      message.kind === 'delivery' && message.excerpt && message.telegramRef
+        ? [{ text: message.excerpt, ref: message.telegramRef }]
+        : [],
+    ),
+  }
 }
 
 const signalsOf = (candidate: Candidate) =>
   Object.fromEntries(candidate.signals.map((signal) => [signal, true]))
 
+/** A hub order of the rule as a candidate of each draft (`hub_order_code`, migration 0031). */
 async function writeCandidate(
   tx: Tx,
   modelId: string,
@@ -180,13 +198,13 @@ async function writeCandidate(
 ) {
   for (const draft of drafts) {
     await tx.execute(sql`
-      INSERT INTO inbox_draft_candidates (model_id, draft_id, kind, order_id, score, signals,
+      INSERT INTO inbox_draft_candidates (model_id, draft_id, kind, hub_order_code, score, signals,
                                           evidence_refs, chosen, chosen_at)
-      VALUES (${modelId}::uuid, ${draft}::uuid, 'order', ${candidate.order.id}::uuid,
+      VALUES (${modelId}::uuid, ${draft}::uuid, 'order', ${candidate.order.id},
               ${chosen ? 1 : null}, ${JSON.stringify(signalsOf(candidate))}::jsonb,
               ${JSON.stringify([...candidate.evidence, ...evidence])}::jsonb, ${chosen},
               ${chosen ? sql`now()` : sql`NULL`})
-      ON CONFLICT (model_id, draft_id, kind, order_id, item_id, version_id)
+      ON CONFLICT (model_id, draft_id, kind, order_id, hub_order_code, item_id, version_id)
       DO UPDATE SET dismissed_at = NULL, chosen = excluded.chosen, chosen_at = excluded.chosen_at,
                     chosen_by = NULL, score = excluded.score, signals = excluded.signals`)
   }
@@ -195,6 +213,7 @@ async function writeCandidate(
 interface CandidateRow extends Record<string, unknown> {
   group_id: string
   kind: 'order' | 'existing_item'
+  /** The hub's code, else the id of an order of the archive (an older rule's candidate). */
   order_id: string | null
   item_id: string | null
   chosen: boolean
@@ -204,7 +223,8 @@ interface CandidateRow extends Record<string, unknown> {
 
 /**
  * What the rule said for each custom, or `null` when a person answered: chose an order (in the
- * question or the field), or took «Без заказа» after the rule's candidates.
+ * question or the field), or took «Без заказа» after the rule's candidates. A group with an order
+ * of the archive is answered too: the rule proposes only the hub's orders and never takes one off.
  */
 async function ruleStates(
   tx: Tx,
@@ -212,7 +232,8 @@ async function ruleStates(
   customs: readonly IntakeCustom[],
 ): Promise<Map<string, RuleState | null>> {
   const { rows } = await tx.execute<CandidateRow>(sql`
-    SELECT d.group_id, c.kind, c.order_id, c.item_id, c.chosen,
+    SELECT d.group_id, c.kind, coalesce(c.hub_order_code, c.order_id::text) AS order_id,
+           c.item_id, c.chosen,
            c.chosen_by IS NOT NULL AS by_person, c.dismissed_at IS NOT NULL AS dismissed
       FROM inbox_draft_candidates c
       JOIN inbox_drafts d ON d.model_id = c.model_id AND d.id = c.draft_id
@@ -226,10 +247,12 @@ async function ruleStates(
     const ruleChosen = own.find((row) => row.kind === 'order' && row.chosen && !row.by_person)
     const personAnswered =
       own.some((row) => row.by_person) ||
-      // An order chosen in the field, without the rule.
-      (custom.orderId !== null && ruleChosen?.order_id !== custom.orderId) ||
+      // An order of the archive: a person's, or an older rule's — taken off only by a person.
+      custom.orderId !== null ||
+      // A hub order chosen in the field, without the rule.
+      (custom.hubCode !== null && ruleChosen?.order_id !== custom.hubCode) ||
       // «Без заказа» after the rule's question: candidates stay, the question is gone.
-      (custom.orderId === null && !custom.blocked && own.length > 0)
+      (custom.hubCode === null && !custom.blocked && own.length > 0)
     states.set(
       custom.groupId,
       personAnswered
@@ -258,10 +281,10 @@ async function forget(tx: Tx, modelId: string, custom: IntakeCustom, state: Rule
        AND kind IN ('order', 'existing_item') AND dismissed_at IS NULL`)
   if (state.chosen) {
     await tx.execute(sql`
-      UPDATE inbox_groups SET custom_order_id = NULL, updated_at = now(),
+      UPDATE inbox_groups SET hub_order_code = NULL, updated_at = now(),
              row_version = row_version + 1
        WHERE model_id = ${modelId}::uuid AND id = ${custom.groupId}::uuid
-         AND custom_order_id = ${state.chosen}::uuid`)
+         AND hub_order_code = ${state.chosen}`)
   }
   await tx.execute(sql`
     UPDATE inbox_drafts SET blocked_reason = NULL, updated_at = now(), row_version = row_version + 1
@@ -271,7 +294,8 @@ async function forget(tx: Tx, modelId: string, custom: IntakeCustom, state: Rule
 
 /**
  * Asks the rule for the customs of «Приехало» a person has not answered — `groupIds` only, or
- * all of them (an order was made or got the model's line). Returns how many changed.
+ * all of them (after a read of Hub's orders). Returns how many changed. Says nothing while Hub's
+ * orders were never read: no read is not «no orders».
  */
 export async function suggestOrders(
   tx: Tx,
@@ -281,11 +305,12 @@ export async function suggestOrders(
   const customs = await intakeCustoms(tx, modelId)
   const scope = customs.filter((custom) => groupIds === null || groupIds.includes(custom.groupId))
   if (scope.length === 0) return 0
+  const read = await readHubOrders(tx, modelId)
+  if (read.read_at === null) return 0
   const states = await ruleStates(tx, modelId, scope)
   const open = scope.filter((custom) => states.get(custom.groupId) !== null)
   if (open.length === 0) return 0
-  const orders = await openOrderFacts(tx, modelId)
-  if (orders.length === 0) return 0
+  const orders = read.orders.filter(inProduction).map(hubOrderFacts)
   const others = [
     ...customs,
     ...(await openCustomGroups(tx, modelId)),
@@ -295,7 +320,6 @@ export async function suggestOrders(
   for (const custom of open) {
     const decision = decide(custom.facts, orders, others, OPTIONS)
     const chosen = decision.kind === 'none' ? null : chosenBy(custom, decision, others)
-    const fix = chosen && custom.facts.video ? await fixOf(tx, modelId, chosen.order.id) : null
     const asked =
       chosen || decision.kind === 'none'
         ? []
@@ -305,7 +329,7 @@ export async function suggestOrders(
     const wanted: RuleState = {
       chosen: chosen?.order.id ?? null,
       asked: [...asked].sort(),
-      fix: fix?.itemId ?? null,
+      fix: null,
     }
     const now = states.get(custom.groupId) as RuleState
     if (sameState(now, wanted)) continue
@@ -314,25 +338,12 @@ export async function suggestOrders(
     if (decision.kind === 'none') continue
     if (chosen) {
       await writeCandidate(tx, modelId, custom.drafts, chosen, custom.evidence, true)
+      // Never over an order the group has: one order of either kind (`inbox_groups_one_order`).
       await tx.execute(sql`
-        UPDATE inbox_groups SET custom_order_id = ${chosen.order.id}::uuid, updated_at = now(),
+        UPDATE inbox_groups SET hub_order_code = ${chosen.order.id}, updated_at = now(),
                row_version = row_version + 1
          WHERE model_id = ${modelId}::uuid AND id = ${custom.groupId}::uuid
-           AND custom_order_id IS NULL`)
-      if (fix) {
-        for (const draft of custom.drafts) {
-          await tx.execute(sql`
-            INSERT INTO inbox_draft_candidates (model_id, draft_id, kind, order_id, item_id,
-                                                score, signals, evidence_refs, chosen, chosen_at)
-            VALUES (${modelId}::uuid, ${draft}::uuid, 'existing_item', ${chosen.order.id}::uuid,
-                    ${fix.itemId}::uuid, 1,
-                    ${JSON.stringify({ revision_id: fix.revisionId, revision: fix.requirement })}::jsonb,
-                    ${JSON.stringify(custom.evidence)}::jsonb, true, now())
-            ON CONFLICT (model_id, draft_id, kind, order_id, item_id, version_id)
-            DO UPDATE SET dismissed_at = NULL, chosen = true, chosen_at = now(), chosen_by = NULL,
-                          signals = excluded.signals`)
-        }
-      }
+           AND custom_order_id IS NULL AND hub_order_code IS NULL`)
       continue
     }
     const candidates = decision.kind === 'ask' ? decision.candidates : [decision.candidate]

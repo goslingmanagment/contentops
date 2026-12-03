@@ -204,26 +204,30 @@ export function judgePair(
   const rowAssets = new Set(row.mains.map((file) => file.assetId))
   const n = row.mains.length
   const m = post.mains.length
-  let byName = 0
-  let byPair = 0
+  // The row's versions the post's files are, each counted once: a post of A+A is not a row of
+  // A+B (one to one, audit 03.12.2026 W2-1).
+  const byName = new Set<string>()
+  const byPair = new Set<string>()
   for (const file of post.mains) {
     const match = exact.get(file.attachmentId)
     if (match?.strength === 'exact') {
       // A file that is exactly another object's: this post is not this row.
       if (match.itemId !== row.itemId && !rowAssets.has(match.assetId ?? '')) return null
-      if (match.versionId && rowVersions.has(match.versionId)) byName += 1
+      if (match.versionId && rowVersions.has(match.versionId)) byName.add(match.versionId)
       continue
     }
     const pair = file.mediaRef ? reused.get(file.mediaRef) : undefined
     if (pair) {
       if (!rowAssets.has(pair.assetId)) return null
-      if (rowVersions.has(pair.versionId)) byPair += 1
+      if (rowVersions.has(pair.versionId)) byPair.add(pair.versionId)
     }
   }
+  const all = rowVersions.size
+  const covered = new Set([...byName, ...byPair]).size
   const base = { rowFiles: n, postFiles: m }
-  if (n > 0 && m === n && byName === n)
+  if (n > 0 && m === n && byName.size === all)
     return { kind: 'exact', matched: n, ...base, duration: null }
-  if (n > 0 && m === n && byName + byPair === n && byPair > 0) {
+  if (n > 0 && m === n && covered === all && covered > byName.size) {
     return { kind: 'reused', matched: n, ...base, duration: null }
   }
   if (!countFits(n, m)) return null
@@ -231,10 +235,10 @@ export function judgePair(
   const tolerance = platform === 'onlyfans' ? ONLYFANS_DURATION_MS : MISMATCH_MS
   const duration = durationsFit(row.mains, post.mains, tolerance)
   if (duration && !duration.fits) {
-    return { kind: 'mismatch', matched: byName, ...base, duration }
+    return { kind: 'mismatch', matched: byName.size, ...base, duration }
   }
   const shown = duration ? { ours: duration.ours, theirs: duration.theirs } : null
-  if (byName > 0) return { kind: 'partial', matched: byName, ...base, duration: shown }
+  if (byName.size > 0) return { kind: 'partial', matched: byName.size, ...base, duration: shown }
   return { kind: 'candidate', matched: 0, ...base, duration: shown }
 }
 

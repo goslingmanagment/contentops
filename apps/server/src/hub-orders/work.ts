@@ -6,6 +6,7 @@ import {
   type PeriodicStream,
   type Queryable,
   RunnerStoppedError,
+  type Tx,
   WorkDeferred,
   type WorkHandler,
 } from '@contentops/db'
@@ -18,6 +19,7 @@ import {
   isHubError,
 } from '@contentops/hub'
 import { sql } from 'drizzle-orm'
+import { suggestOrders } from '../intake/order-suggest'
 import { keepMatters, type MattersOutcome } from './matters'
 
 /**
@@ -312,6 +314,11 @@ export function hubOrdersHandler(options: { client: HubOrdersClientFactory }): W
         matters = { opened: 0, closed: 0, error: error.message }
       }
     }
-    return { report: { reports, read, matters } }
+    return {
+      report: { reports, read, matters },
+      // New orders in production, an order that left it: the rule of «Приехало» asks again which
+      // order an unanswered custom was made for (SPEC §8.2).
+      ...(read.ok ? { commit: (tx: Tx) => suggestOrders(tx, modelId).then(() => undefined) } : {}),
+    }
   }
 }
