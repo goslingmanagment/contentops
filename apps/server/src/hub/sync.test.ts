@@ -601,18 +601,31 @@ describe('switch «Получать данные»', () => {
 })
 
 describe('a refused key', () => {
-  it('stops at once, says since when, and is not tried again until a restart', async () => {
+  it('stops at once, says since when, holds the page an hour and no other page', async () => {
     const before = new Date(Date.now() - 1_000)
+    await setReceive(db, loraOf, true)
     hub.revokeKey()
     try {
       const run = await syncOnce(db, lora1, 'raw_media', options())
       expect(run).toMatchObject({ state: 'failed', error_code: 'auth_rejected', attempt_no: 1 })
-      expect(await hubStreams(db, { configured: true, since: before })).toEqual([])
+      const held = await hubStreams(db, { configured: true, since: before })
+      expect(held.some((stream) => stream.accountId === lora1.accountId)).toBe(false)
+      // One refusal never silences the other pages (audit 02.12.2026: it stopped them all).
+      expect(held.some((stream) => stream.accountId === loraOf.accountId)).toBe(true)
       const view = await integration('hub.lora-1')
       expect(view).toMatchObject({ state: 'down', down_reason: 'token_rejected' })
       expect(view.line.text).toMatch(/^Hub для Fansly 1: токен не принят с \d\d:\d\d$/)
       // Another page of the same key says the same.
       expect((await integration('hub.ari-1')).down_reason).toBe('token_rejected')
+      // An hour later the page is tried again, not only after a restart.
+      await db.execute(sql`
+        UPDATE work_operations SET finished_at = finished_at - interval '61 minutes'
+         WHERE id = ${run.id}::uuid`)
+      const later = await hubStreams(db, { configured: true, since: new Date(0) })
+      expect(later.some((stream) => stream.accountId === lora1.accountId)).toBe(true)
+      await db.execute(sql`
+        UPDATE work_operations SET finished_at = finished_at + interval '61 minutes'
+         WHERE id = ${run.id}::uuid`)
     } finally {
       hub.restoreKey()
     }

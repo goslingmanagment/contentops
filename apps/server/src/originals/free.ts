@@ -14,7 +14,7 @@ import { instant } from '../commands'
 import type { BlobStore } from '../media/storage'
 import { purgeBlob } from '../media/storage-ops'
 import { type ConfiguredModel, configuredModels } from './config'
-import { originalsSql, reliableSql } from './rule'
+import { COUNTED_COPY, originalsSql, reliableSql } from './rule'
 
 /**
  * Work `originals_free` of role `worker`, slot `originals` (SPEC §9.1, §9.4): what leaves the
@@ -118,11 +118,11 @@ async function releaseUpload(
         return none
       }
       const { rows: copies } = await tx.execute<Copy>(sql`
-        SELECT place, remote, path, object_ref, verified_at::text AS verified_at
-          FROM original_copies
-         WHERE model_id = ${model.id}::uuid AND web_upload_id = ${uploadId}::uuid
-           AND verified_at IS NOT NULL AND missing_since IS NULL
-         ORDER BY place
+        SELECT c.place, c.remote, c.path, c.object_ref, c.verified_at::text AS verified_at
+          FROM original_copies c
+         WHERE c.model_id = ${model.id}::uuid AND c.web_upload_id = ${uploadId}::uuid
+           AND ${COUNTED_COPY}
+         ORDER BY c.place
          FOR SHARE`)
       const { rows: judged } = await tx.execute<{ ok: boolean }>(sql`
         SELECT o.releasable AND NOT o.is_master AND NOT o.released AS ok

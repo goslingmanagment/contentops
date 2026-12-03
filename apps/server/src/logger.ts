@@ -13,6 +13,33 @@ export const REDACT_PATHS = [
   '*.temporary_password',
 ]
 
+/** What a request line keeps of a request (Fastify's own fields). */
+interface LoggedRequest {
+  method?: string
+  url?: string
+  host?: string
+  ip?: string
+  socket?: { remotePort?: number } | null
+}
+
+/**
+ * A request as its line says it: «Войти через хаб» carries a one-time code in the address of its
+ * callback (`/auth/hub/callback?code=…`), so the query of `/auth/hub/` never reaches the log.
+ */
+export function requestForLog(req: LoggedRequest) {
+  const url =
+    typeof req.url === 'string' && req.url.startsWith('/auth/hub/')
+      ? req.url.replace(/\?.*$/su, '')
+      : req.url
+  return {
+    method: req.method,
+    url,
+    host: req.host,
+    remoteAddress: req.ip,
+    remotePort: req.socket?.remotePort,
+  }
+}
+
 export interface LoggerOptions {
   level?: string
   role?: string
@@ -28,6 +55,7 @@ export function createLogger(options: LoggerOptions = {}): Logger {
       base: options.role ? { role: options.role } : null,
       timestamp: pino.stdTimeFunctions.isoTime,
       redact: { paths: REDACT_PATHS, censor: '[redacted]' },
+      serializers: { req: requestForLog },
     },
     options.stream ?? pino.destination(1),
   )

@@ -129,7 +129,11 @@ async function journalPage(services: Services, ctx: RequestContext, query: Journ
     ...(query.from ? [sql`a.at >= ${query.from}::timestamptz`] : []),
     ...(query.to ? [sql`a.at <= ${query.to}::timestamptz`] : []),
     ...(patterns ? [sql`a.action LIKE ANY(${sql.param(patterns)}::text[])`] : []),
-    ...(actor.role === 'reader' ? [sql`a.action NOT LIKE 'orders.%'`] : []),
+    // Custom orders carry fans' names and wishes: «Только чтение» sees neither the old orders
+    // nor the steps and deliveries of Hub's.
+    ...(actor.role === 'reader'
+      ? [sql`a.action NOT LIKE 'orders.%'`, sql`a.action NOT LIKE 'hubOrders.%'`]
+      : []),
     ...(cursor
       ? [
           sql`a.at <= ${cursor.at}::timestamptz`,

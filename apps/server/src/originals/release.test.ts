@@ -362,6 +362,43 @@ describe('the copy of Я.Диск', () => {
     expect(await release('lora', 'ydisk_copy')).toMatchObject({ blocked: 'no_list', files: [] })
   })
 
+  it('nothing with the switch off for the model alone', async () => {
+    await systemTx(server.db, (tx) =>
+      tx.execute(sql`
+        INSERT INTO policy_settings (model_id, key, value)
+        VALUES (${lora}::uuid, ${ORIGINALS_SWITCH}, 'false'::jsonb)`),
+    )
+    try {
+      expect(await release('lora', 'ydisk_copy')).toMatchObject({
+        blocked: 'switch_off',
+        files: [],
+      })
+    } finally {
+      await systemTx(server.db, (tx) =>
+        tx.execute(sql`
+          DELETE FROM policy_settings WHERE model_id = ${lora}::uuid AND key = ${ORIGINALS_SWITCH}`),
+      )
+    }
+    expect((await release('lora', 'ydisk_copy')).blocked).toBeNull()
+  })
+
+  it('a copy the last night did not find is no second place: its file stays', async () => {
+    const revision = ydisk.present?.revision as string
+    await server.db.execute(sql`
+      UPDATE original_copies SET unseen_since = now()
+       WHERE source_revision_id = ${revision}::uuid AND place = 'mega'`)
+    try {
+      const answer = await release('lora', 'ydisk_copy')
+      expect(answer.files.map((file) => file.revision_id)).not.toContain(revision)
+    } finally {
+      await server.db.execute(sql`
+        UPDATE original_copies SET unseen_since = NULL
+         WHERE source_revision_id = ${revision}::uuid AND place = 'mega'`)
+    }
+    const again = await release('lora', 'ydisk_copy')
+    expect(again.files.map((file) => file.revision_id)).toContain(revision)
+  })
+
   it('batches: the first one small, then the limits of the policy', async () => {
     await setPolicy(BATCH_KEY, { files: 3, bytes: 250, first_files: 2 })
     const first = await release('lora', 'ydisk_copy')

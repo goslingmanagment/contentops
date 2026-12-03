@@ -32,7 +32,8 @@ import { originalsRule } from './rule'
  *   root and never under `_опись`. The PC deletes it only if the Dropbox hash of its bytes is the revision's.
  *
  * Only the current revision of a live object is given out: the file on the PC is that one. Nothing
- * is given while the owner's switch `originals.enabled` is off, the list is older than 30 min, its
+ * is given while the owner's switch `originals.enabled` is off (globally or for the model), the
+ * list is older than 30 min, its
  * walk had errors or ran beside the Я.Диск client, or the copy's release session runs
  * (`originals-host.json`). A batch is at most `originals.release_batch` (200 files, 50 GB); until
  * the PC has freed anything of the holder (its own count in its report) — the first batch, 50 files.
@@ -352,7 +353,8 @@ export async function originalsRelease(
       left,
     }
   }
-  if (!(await isSwitchOn(q, ORIGINALS_SWITCH))) return answer('switch_off', null)
+  // The model's own level too: `originals.enabled` off for the model stops its release.
+  if (!(await isSwitchOn(q, ORIGINALS_SWITCH, { modelId }))) return answer('switch_off', null)
   if (HOLDER_MODEL[input.holder] !== input.model) return answer('holder_of_other_model', null)
   if (!input.hostDir) return answer('no_list', null)
   const listFile = join(

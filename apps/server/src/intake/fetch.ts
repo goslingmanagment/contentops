@@ -126,12 +126,15 @@ async function spaceLow(space: SpaceOptions | undefined): Promise<boolean> {
 
 /**
  * The prefetch budget: bytes fetched but not yet turned into a verified master, and the staged
- * sources the originals still hold until their copies are checked (`originals/hold.ts`).
+ * sources the originals still hold until their copies are checked (`originals/hold.ts`). A
+ * blocked draft (a failed master, a question to a person) is not on its way to the encoder: it
+ * waits for a person, not for a master, and does not hold the fetch of every model.
  */
 export async function stagedAhead(db: Db, store: BlobStore): Promise<number> {
   const { rows } = await db.execute<{ bytes: string | null }>(sql`
     SELECT sum(byte_size) AS bytes FROM inbox_drafts
-     WHERE state <> 'resolved' AND source_sha256 IS NOT NULL AND master_verified_at IS NULL`)
+     WHERE state <> 'resolved' AND source_sha256 IS NOT NULL AND master_verified_at IS NULL
+       AND blocked_reason IS NULL`)
   return Number(rows[0]?.bytes ?? 0) + (await stagingState(db, store)).heldBytes
 }
 

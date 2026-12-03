@@ -10,9 +10,12 @@ import { hostAgentId } from './originals/release'
  * are read by everyone with the model and changed by the owner and managers; the rest of
  * `/admin/…` is the owner's, except what this table opens wider. `host` — the owner, or the one
  * agent the owner named the PC's (`originals.host_agent`, `ops.js originals host-agent`): what the
- * PC may free carries real file names, so no manager, reader or other agent sees it.
+ * PC may free carries real file names, so no manager, reader or other agent sees it. `reporter` —
+ * the owner, or an agent with a manager's rights (the nightly copy of the database reports itself
+ * with such a token, Hub's `scripts/backup/pull-contentops-backup.sh`): no person but the owner,
+ * so a manager cannot make «Состояние» say a copy is fresh.
  */
-export type Access = 'public' | 'signed' | 'human' | 'staff' | 'owner' | 'host'
+export type Access = 'public' | 'signed' | 'human' | 'staff' | 'owner' | 'host' | 'reporter'
 
 const ROUTE_ACCESS: Record<string, Access> = {
   'auth.signIn': 'public',
@@ -37,7 +40,7 @@ const ROUTE_ACCESS: Record<string, Access> = {
   'admin.integrations': 'staff',
   'admin.thresholds': 'staff',
   // The nightly copy of the database reports itself with an agent token (SPEC §12.3).
-  'admin.reportBackup': 'staff',
+  'admin.reportBackup': 'reporter',
   // The Windows tasks of the PC ask what they may free (SPEC §12.2), with the host agent's token.
   'admin.originalsRelease': 'host',
   // …and the nightly compaction asks what the VM removed from its data disk (SPEC §12.2).
@@ -50,6 +53,13 @@ const ROUTE_ACCESS: Record<string, Access> = {
   'inbox.get': 'staff',
   'inbox.source': 'staff',
   'legacy.get': 'staff',
+  // «Публикации» и «Статистика» — у владельца и КМ (план продуктов §2.4): деньги страниц и
+  // посты Hub, «Только чтение» их не видит.
+  'publications.feed': 'staff',
+  'publications.card': 'staff',
+  'publications.switches': 'staff',
+  'stats.screen': 'staff',
+  'stats.media': 'staff',
 }
 
 export function accessOf(key: string, route: Route): Access | 'model' {
@@ -137,6 +147,13 @@ export function createAuthorize(db: Db): Authorize {
       throw forbidden('Роль «Только кастомы» видит заказы и «Ждут вас»')
     }
     if (access === 'staff' && !STAFF.has(actor.role)) throw forbidden('Недостаточно прав')
+    if (
+      access === 'reporter' &&
+      actor.role !== 'owner' &&
+      !(actor.type === 'agent' && STAFF.has(actor.role))
+    ) {
+      throw forbidden('Только владелец и агент')
+    }
     if (access === 'owner' && actor.role !== 'owner') throw forbidden('Это может только владелец')
     if (
       access === 'host' &&

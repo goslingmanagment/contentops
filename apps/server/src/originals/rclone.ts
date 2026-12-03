@@ -134,6 +134,77 @@ export function listedPath(path: string, folder: string): string {
   return path.startsWith(`${base}/`) ? path.slice(base.length + 1) : path
 }
 
+const MINUTE = 60_000
+
+/**
+ * How long rclone may take to answer one rc command; past it the call fails as `failed` (the
+ * audit marks nothing for that cloud, the check and the copy try the row again) and the work does
+ * not hang on a stuck rclone with its slot held. A whole recursive listing of a big cloud takes
+ * minutes; a write of bytes has no limit of its own — the stream's watch cuts it (`streams.ts`)
+ * through the signal it passes.
+ */
+export const ANSWER_MS: Readonly<Record<string, number | null>> = {
+  'core/version': 5_000,
+  'operations/list': 60 * MINUTE,
+  'operations/copyfile': null,
+}
+export const DEFAULT_ANSWER_MS = 10 * MINUTE
+
+/**
+ * One rc command over the daemon's socket, answered within `timeoutMs` (`null` — no limit of its
+ * own) or the caller's `signal`, whichever ends first.
+ */
+export function postRc(
+  socket: string,
+  command: string,
+  body: unknown,
+  options: { signal?: AbortSignal | undefined; timeoutMs?: number | null } = {},
+): Promise<{ status: number; text: string }> {
+  const payload = JSON.stringify(body)
+  const limitMs =
+    options.timeoutMs === undefined
+      ? ANSWER_MS[command] === undefined
+        ? DEFAULT_ANSWER_MS
+        : ANSWER_MS[command]
+      : options.timeoutMs
+  const timeout = limitMs === null ? null : AbortSignal.timeout(limitMs)
+  const signals = [options.signal, timeout].filter((s): s is AbortSignal => !!s)
+  const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0]
+  return new Promise((resolve, reject) => {
+    const fail = (error: unknown) => {
+      if (timeout?.aborted && !options.signal?.aborted) {
+        const took =
+          limitMs !== null && limitMs >= MINUTE ? `${limitMs / MINUTE} min` : `${limitMs} ms`
+        reject(new TransportError('failed', `${command}: rclone did not answer in ${took}`))
+      } else {
+        reject(error)
+      }
+    }
+    const req = request(
+      {
+        socketPath: socket,
+        path: `/${command}`,
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(payload),
+        },
+        ...(signal ? { signal } : {}),
+      },
+      (res) => {
+        const chunks: Buffer[] = []
+        res.on('data', (chunk: Buffer) => chunks.push(chunk))
+        res.once('end', () =>
+          resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }),
+        )
+        res.once('error', fail)
+      },
+    )
+    req.once('error', fail)
+    req.end(payload)
+  })
+}
+
 /** `/[remote:]/a/b c.mp4` with every component encoded: brackets, `#`, `%`, `?` and Cyrillic. */
 export function servePath(remote: string, path: string): string {
   const parts = relative(path)
@@ -165,7 +236,7 @@ export class RcloneTransport implements OriginalsTransport {
 
   async #send(command: string, body: unknown, signal?: AbortSignal): Promise<unknown> {
     const daemon = await this.#ensure()
-    const { status, text } = await this.#post(daemon.socket, command, body, signal)
+    const { status, text } = await postRc(daemon.socket, command, body, { signal })
     let parsed: unknown = null
     try {
       parsed = text === '' ? {} : JSON.parse(text)
@@ -543,7 +614,7 @@ export class RcloneTransport implements OriginalsTransport {
         throw new TransportError('failed', `rclone rcd did not start: ${daemon.stderr.join(' | ')}`)
       }
       try {
-        const { status } = await this.#post(socket, 'core/version', {})
+        const { status } = await postRc(socket, 'core/version', {})
         if (status === 200) return daemon
       } catch {
         // Not listening yet.
@@ -565,38 +636,5 @@ export class RcloneTransport implements OriginalsTransport {
       clearTimeout(timer)
     }
     await rm(daemon.dir, { recursive: true, force: true })
-  }
-
-  #post(
-    socket: string,
-    command: string,
-    body: unknown,
-    signal?: AbortSignal,
-  ): Promise<{ status: number; text: string }> {
-    const payload = JSON.stringify(body)
-    return new Promise((resolve, reject) => {
-      const req = request(
-        {
-          socketPath: socket,
-          path: `/${command}`,
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'content-length': Buffer.byteLength(payload),
-          },
-          ...(signal ? { signal } : {}),
-        },
-        (res) => {
-          const chunks: Buffer[] = []
-          res.on('data', (chunk: Buffer) => chunks.push(chunk))
-          res.once('end', () =>
-            resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }),
-          )
-          res.once('error', reject)
-        },
-      )
-      req.once('error', reject)
-      req.end(payload)
-    })
   }
 }

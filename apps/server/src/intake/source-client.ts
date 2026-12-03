@@ -4,6 +4,7 @@ import {
   createDropboxSource,
   createYandexDiskSource,
   dropboxRefreshToken,
+  type TokenProvider,
 } from '@contentops/sources'
 import { sql } from 'drizzle-orm'
 
@@ -27,9 +28,25 @@ export type SourceFactory = (source: SourceRow) => CloudSource | null
  * names the variable). Yandex Disk: the variable is an OAuth token with `disk.read`. Dropbox:
  * the variable is a refresh token of the read-only app `DROPBOX_APP_KEY` (+ optional
  * `DROPBOX_APP_SECRET`); without an app key it is taken as an access token. `*_API_BASE`
- * point a development stack at the fake servers.
+ * point a development stack at the fake servers. A client is made per work — a fetch per file —
+ * so the access token of a refresh token lives per source for the factory's life, not per client:
+ * each new client asked Dropbox for a new token before every file.
  */
 export function envSourceFactory(env: Record<string, string | undefined>): SourceFactory {
+  const tokens = new Map<string, { secret: string; provider: TokenProvider }>()
+  const refreshTokenOf = (source: SourceRow, secret: string, appKey: string) => {
+    const known = tokens.get(source.id)
+    if (known?.secret === secret) return known.provider
+    const apiBase = env.DROPBOX_API_BASE
+    const provider = dropboxRefreshToken({
+      refreshToken: secret,
+      appKey,
+      ...(env.DROPBOX_APP_SECRET ? { appSecret: env.DROPBOX_APP_SECRET } : {}),
+      ...(apiBase ? { apiBase } : {}),
+    })
+    tokens.set(source.id, { secret, provider })
+    return provider
+  }
   return (source) => {
     const secret = env[source.credentialsRef]?.trim()
     if (!secret) return null
@@ -43,14 +60,7 @@ export function envSourceFactory(env: Record<string, string | undefined>): Sourc
     const apiBase = env.DROPBOX_API_BASE
     const appKey = env.DROPBOX_APP_KEY?.trim()
     return createDropboxSource({
-      token: appKey
-        ? dropboxRefreshToken({
-            refreshToken: secret,
-            appKey,
-            ...(env.DROPBOX_APP_SECRET ? { appSecret: env.DROPBOX_APP_SECRET } : {}),
-            ...(apiBase ? { apiBase } : {}),
-          })
-        : secret,
+      token: appKey ? refreshTokenOf(source, secret, appKey) : secret,
       root: source.rootPath,
       ...(apiBase ? { apiBase } : {}),
       ...(env.DROPBOX_CONTENT_BASE ? { contentBase: env.DROPBOX_CONTENT_BASE } : {}),

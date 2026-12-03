@@ -142,7 +142,11 @@ const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
 const NO_SOURCE_MS = 7 * DAY
 
-/** The rows to write: no object yet, or bytes the check found wrong (written again once). */
+/**
+ * The rows to write: no object yet, or bytes the check found wrong (written again once) — each
+ * only when its retry is due: the check that found nothing or wrong bytes set when (12 h, a day),
+ * so a copy that keeps failing does not go up again on every pass.
+ */
 async function dueRows(q: Queryable, models: readonly string[]): Promise<Row[]> {
   const { rows } = await q.execute<Row>(sql`
     SELECT c.model_id, c.id, c.source_revision_id, c.web_upload_id, c.place, c.remote, c.path,
@@ -162,7 +166,8 @@ async function dueRows(q: Queryable, models: readonly string[]): Promise<Row[]> 
      WHERE c.model_id = ANY (${sql.param([...models])}::uuid[])
        AND c.role = 'copy' AND c.remote IS NOT NULL AND c.place IN ('mega', 'dropbox')
        AND c.verified_at IS NULL AND c.missing_since IS NULL
-       AND ((c.object_ref IS NULL AND (c.next_try_at IS NULL OR c.next_try_at <= now()))
+       AND (c.next_try_at IS NULL OR c.next_try_at <= now())
+       AND (c.object_ref IS NULL
             -- The check found nothing under the path, or bytes that are not the original's.
             OR c.error LIKE 'absent:%'
             OR (c.error LIKE 'mismatch:%' AND c.error NOT LIKE 'mismatch: copy:%'))
