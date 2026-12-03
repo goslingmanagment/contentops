@@ -1,6 +1,7 @@
 import type { ItemId } from '@contentops/contracts'
 import { useParams } from '@tanstack/react-router'
 import { useCatalogIndex } from '@/data/catalog'
+import { useRole } from '@/data/session'
 import { type ItemCover, itemCover, itemCoverById } from '@/lib/item-cover'
 import { useOptionalModel } from '@/shell/model/model-context'
 
@@ -14,7 +15,9 @@ export function useItemCover(id: ItemId): Pick<ItemCover, 'seed' | 'kind' | 'fam
   const scoped = useOptionalModel()?.code
   const fromAddress = useParams({ strict: false }).model
   const model = scoped ?? fromAddress
-  const entry = useCatalogIndex(model ?? '', model !== undefined).data?.byId.get(id)
+  // «Только кастомы» Библиотеку не видит: индекс каталога ей закрыт — обложка без картинки (W1-8).
+  const reads = useRole() !== 'customs'
+  const entry = useCatalogIndex(model ?? '', model !== undefined && reads).data?.byId.get(id)
   if (!entry) {
     return itemCoverById(id)
   }

@@ -356,6 +356,16 @@ describe('a person from Hub', () => {
         openedAt: at,
       },
       {
+        id: 6,
+        kind: 'content.week_approve',
+        title: 'Утвердить неделю',
+        link: 'https://contentops.example/lora/plan/w/2026-W49',
+        pageLabels: ['lora-1'],
+        models: ['lora'],
+        object: null,
+        openedAt: at,
+      },
+      {
         id: 5,
         kind: 'people.no_pages',
         title: 'Дело Hub',
@@ -377,6 +387,8 @@ describe('a person from Hub', () => {
     expect(waiting.matters.map((matter: { href: string }) => matter.href)).toEqual([
       '/lora/publications?window=all&page=lora-1&publication=49',
       '/lora/shooting?order=K-7',
+      // «Утвердить неделю» — та неделя плана (аудит 03.12.2026).
+      '/lora/plan/w/2026-W49',
     ])
   })
 

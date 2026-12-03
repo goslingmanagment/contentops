@@ -11,7 +11,7 @@ import { useApi } from './api-session'
 import { queryKeys } from './query-keys'
 import { useRole } from './session'
 
-/** Интеграции с их строкой состояния; роль «только чтение» их не получает. */
+/** Интеграции с их строкой состояния: у владельца и КМ («Только чтение» и «Только кастомы» их не получают). */
 export function useIntegrations() {
   const api = useApi()
   const role = useRole()
@@ -19,7 +19,7 @@ export function useIntegrations() {
     queryKey: queryKeys.integrations(),
     queryFn: ({ signal }) => api.admin.integrations({ signal }),
     select: (page) => page.items,
-    enabled: role !== null && role !== 'reader',
+    enabled: role === 'owner' || role === 'manager',
   })
 }
 

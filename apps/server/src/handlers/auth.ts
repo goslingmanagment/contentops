@@ -3,7 +3,7 @@ import { logAction, SYSTEM_ACTOR, withActorTx } from '@contentops/db'
 import { hash, verify } from '@node-rs/argon2'
 import { sql } from 'drizzle-orm'
 import { HUB_SILENT_WORDS, REFUSAL_WORDS, refusalProblem, throughHub } from '../auth/hub-form'
-import { hubMarkCookie } from '../auth/hub-signin'
+import { endHubGrants, hubMarkCookie } from '../auth/hub-signin'
 import {
   clearedSessionCookie,
   deviceOf,
@@ -154,7 +154,12 @@ export function authHandlers(services: Services): HandlerRegistry {
             ctx.log,
           )
           if (outcome.kind === 'signed_in') return signedInThroughHub(ctx, outcome.token)
-          if (outcome.kind === 'refused' && outcome.reason !== 'wrong') {
+          // «Владелец входит через Hub» leads to Hub's own sign-in, which only the public name has: on the
+          // addresses of the VPN and the tailnet the owner's own ContentOps password answers, as before C4 — the
+          // button there led back to this form, round and round (audit 03.12.2026, W1-8).
+          const ownerHere = outcome.kind === 'refused' && outcome.reason === 'owner'
+          const passwordHere = ownerHere && !hub.offeredAt(ctx.host)
+          if (outcome.kind === 'refused' && outcome.reason !== 'wrong' && !passwordHere) {
             // Every refusal counts toward the pause and is journaled, as a wrong password is (package C4).
             const pause = Math.max(byLogin.fail(keys.login), byAddress.fail(keys.address))
             const reason = outcome.reason
@@ -314,11 +319,14 @@ export function authHandlers(services: Services): HandlerRegistry {
         return { ok: true as const }
       },
 
-      signOutEverywhere: ({ body, ctx }) =>
-        command({ ctx, body }, async (tx, actor) => {
-          const result = await tx.execute(sql`
+      signOutEverywhere: async ({ body, ctx }) => {
+        const grants: (string | null)[] = []
+        const answer = await command({ ctx, body }, async (tx, actor) => {
+          const result = await tx.execute<{ hub_grant: string | null }>(sql`
             UPDATE sessions SET revoked_at = now()
-             WHERE principal_id = ${actor.id}::uuid AND revoked_at IS NULL`)
+             WHERE principal_id = ${actor.id}::uuid AND revoked_at IS NULL
+            RETURNING hub_grant`)
+          grants.push(...result.rows.map((row) => row.hub_grant))
           await logAction(tx, {
             modelId: null,
             subjectKind: 'principals',
@@ -329,7 +337,10 @@ export function authHandlers(services: Services): HandlerRegistry {
           })
           ctx.setHeader('Set-Cookie', clearedSessionCookie(cookieOptions(ctx)))
           return { ok: true as const }
-        }),
+        })
+        await endHubGrants(services.hubSignin, grants, ctx.log)
+        return answer
+      },
     },
 
     admin: {
@@ -373,6 +384,7 @@ export function authHandlers(services: Services): HandlerRegistry {
       }),
 
       revokeMySession: async ({ params, body, ctx }) => {
+        const grants: (string | null)[] = []
         await command({ ctx, body }, async (tx, actor) => {
           if (params.session === actor.sessionId) {
             throw new ApiProblem(
@@ -380,13 +392,14 @@ export function authHandlers(services: Services): HandlerRegistry {
               'Этот браузер закрывается кнопкой «Выйти везде»',
             )
           }
-          const { rows } = await tx.execute<SessionRow>(sql`
+          const { rows } = await tx.execute<SessionRow & { hub_grant: string | null }>(sql`
             UPDATE sessions SET revoked_at = now()
              WHERE id::text = ${params.session} AND principal_id = ${actor.id}::uuid
                AND revoked_at IS NULL AND expires_at > now()
-            RETURNING id, user_agent, created_at, last_seen_at, coalesce(opened_via, CASE WHEN hub_grant IS NOT NULL THEN 'hub' END) = 'hub' AS via_hub`)
+            RETURNING id, user_agent, created_at, last_seen_at, coalesce(opened_via, CASE WHEN hub_grant IS NOT NULL THEN 'hub' END) = 'hub' AS via_hub, hub_grant`)
           const session = rows[0]
           if (!session) throw new ApiProblem('not_found', 'Такой сессии нет')
+          grants.push(session.hub_grant)
           await logAction(tx, {
             modelId: null,
             subjectKind: 'sessions',
@@ -395,6 +408,7 @@ export function authHandlers(services: Services): HandlerRegistry {
           })
           return null
         })
+        await endHubGrants(services.hubSignin, grants, ctx.log)
         return { items: await liveSessions(services, ctx), next_cursor: null }
       },
 

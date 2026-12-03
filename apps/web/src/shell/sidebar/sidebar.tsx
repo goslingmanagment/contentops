@@ -9,8 +9,9 @@ import { SpaceCardSlot } from './space-card-slot'
 import { UploadButton } from './upload-button'
 
 /**
- * Левая колонка на холсте (DESIGN §2.2): модель, «Загрузить», четыре раздела и карточка
- * места внизу. Колонка не прокручивается: всё вместе меньше 400 px при любом окне.
+ * Левая колонка на холсте (DESIGN §2.2): модель, «Загрузить», разделы и карточка места внизу.
+ * Девять разделов КМ с карточкой и меню человека в низком окне не помещаются: колонка
+ * прокручивается сама, нижние пункты не срезаются (аудит 03.12.2026).
  */
 export function Sidebar({ collapsed }: { collapsed: boolean }) {
   const { model, models } = useShellModel()
@@ -18,7 +19,10 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
   return (
     <aside
       aria-label="Колонка"
-      className={cn('flex min-h-0 flex-col overflow-hidden pb-3', collapsed ? 'px-2' : 'px-3')}
+      className={cn(
+        'flex min-h-0 flex-col overflow-y-auto overflow-x-hidden pb-3',
+        collapsed ? 'px-2' : 'px-3',
+      )}
     >
       {model ? (
         <ModelSwitcher model={model} models={models} collapsed={collapsed} />

@@ -3,7 +3,7 @@ import type { Db, Queryable } from '@contentops/db'
 import { type HubCustomOrder, isHubError, type PersonDoor } from '@contentops/hub'
 import { sql } from 'drizzle-orm'
 import type { Actor, ModelScope } from '../context'
-import { ApiProblem } from '../errors'
+import { ApiProblem, grantOver } from '../errors'
 import { type HubOrderRead, NO_GRANT_STEPS } from './view'
 import { modelMapping, modelOfOrder } from './work'
 
@@ -39,8 +39,7 @@ export function isOutcomeUnknown(error: unknown): boolean {
 
 function doorProblem(error: unknown, words: { refused: string }): never {
   if (!isHubError(error)) throw error
-  if (error.status === 401)
-    throw new ApiProblem('unauthenticated', 'Вход закончился: войдите снова')
+  if (error.status === 401) throw grantOver()
   if (error.status === 404) throw new ApiProblem('not_found', 'Такого заказа нет')
   if (error.status === 409 || error.status === 403) throw new ApiProblem('forbidden', words.refused)
   if (error.status === 400) throw new ApiProblem('invalid_request', 'Шаг не принят')
@@ -74,7 +73,7 @@ export async function personRead(
     orders = (await door.customOrders(grant)).orders
   } catch (error) {
     if (isHubError(error) && error.status === 401) {
-      throw new ApiProblem('unauthenticated', 'Вход закончился: войдите снова')
+      throw grantOver()
     }
     if (!isHubError(error)) throw error
     // The person's own read failed or was refused: said in words, with nothing shown. Never the

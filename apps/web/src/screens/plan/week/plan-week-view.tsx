@@ -3,6 +3,7 @@ import { getRouteApi } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { useClock } from '@/data/api-session'
 import { usePlanWeek, useWeekNorms } from '@/data/plan'
+import { useModelPeople } from '@/data/settings'
 import { useKeyboardShortcut } from '@/lib/use-keyboard-shortcut'
 import { usePlanDialog } from '@/shell/dialogs/plan-dialog-context'
 import { FieldLayout } from '@/shell/field/field-layout'
@@ -38,6 +39,7 @@ export function PlanWeekView({ week }: { week: IsoWeek }) {
   const today = mskDate(useClock().now())
   const plan = usePlanWeek(model.code, week)
   const data = plan.data
+  const modelPeople = useModelPeople(model.code).data
   const { norms } = useWeekNorms(
     model.code,
     model.accounts.map((account) => account.code),
@@ -105,7 +107,11 @@ export function PlanWeekView({ week }: { week: IsoWeek }) {
     <FieldLayout
       aside={workspace.aside({
         empty: data ? <WeekSummary week={data} accounts={model.accounts} /> : null,
-        people: data ? peopleOf([], data.rows) : [],
+        // Кому можно поручить: люди с правами на модель, а не только уже назначенные в строках недели.
+        people: peopleOf(
+          (modelPeople ?? []).map((assignee) => ({ assignee })),
+          data?.rows ?? [],
+        ),
         today,
       })}
     >

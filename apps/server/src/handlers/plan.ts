@@ -10,6 +10,7 @@ import { checkVersion, isUuid, requireActor, requirePerson } from '../commands'
 import type { Actor, ModelScope, RequestContext } from '../context'
 import { ApiProblem } from '../errors'
 import type { HandlerRegistry } from '../handlers'
+import { NOT_OUT_STATUSES } from '../hub/publish-rules'
 import { planDownload } from '../media/downloads'
 import { currentDigests, NO_DIGESTS } from '../media/pipeline'
 import { exportKeyOf, type StoredBatch, storedBatch } from '../media/work/export'
@@ -56,6 +57,11 @@ export const UNDO_WINDOW_MS = 6_000
 
 /** Prices stay with people (SPEC §11.1): an agent plans the row, a person prices it. */
 const PRICE_TEXT = 'Цену задаёт только человек: агент ставит строку без цены'
+
+/** The Hub publication did not go out (or there is none): a person's mark is the only word. */
+function notOut(status: string | null): boolean {
+  return status === null || (NOT_OUT_STATUSES as readonly string[]).includes(status)
+}
 
 export function planHandlers(services: Services): HandlerRegistry {
   const { db, command } = services
@@ -162,10 +168,16 @@ export function planHandlers(services: Services): HandlerRegistry {
     id: string,
     kind: 'posted' | 'scheduled',
     statedAt: string | null,
+    bulk = false,
   ) {
     const row = await rowById(tx, model, id, true)
     assertOpen(row)
     assertShips(row)
+    // «Отметить выбранные» не трогает строки, что идут через Hub: что вышло, скажет Hub, а отметка рукой
+    // поверх живой публикации спорила бы с ним. Одну такую строку отмечают отдельно (аудит 03.12.2026).
+    if (bulk && row.hub_publication_id !== null && !notOut(row.hub_status)) {
+      throw new ApiProblem('publication_refused', 'Строка идёт через Hub: отметьте её отдельно')
+    }
     if (row.mark_kind === kind)
       throw new ApiProblem('row_marked', 'Не выполнено: строка уже отмечена')
     if (kind === 'scheduled' && row.surface !== 'wall' && row.surface !== 'fyp') {
@@ -512,7 +524,7 @@ export function planHandlers(services: Services): HandlerRegistry {
           const results: BatchResult['results'] = []
           for (const id of [...new Set(body.row_ids)]) {
             results.push(
-              await batchOne(tx, id, () => markOne(tx, actor, model, id, body.kind, null)),
+              await batchOne(tx, id, () => markOne(tx, actor, model, id, body.kind, null, true)),
             )
           }
           return { results }

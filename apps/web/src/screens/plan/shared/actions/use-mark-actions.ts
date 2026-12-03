@@ -94,8 +94,17 @@ export function useMarkActions({ onShowFailed }: BatchOptions = {}) {
       })
       return
     }
+    // Строки, что идут через Hub, «Отметить выбранные» не трогает: что вышло, скажет Hub.
+    const viaHub = result.results.filter((one) => !one.ok && one.code === 'publication_refused')
+    const changed = failed.length - viaHub.length
+    const why = [
+      viaHub.length > 0 ? `${viaHub.length} идут через Hub` : null,
+      changed > 0 ? `${changed} уже изменили` : null,
+    ]
+      .filter(Boolean)
+      .join(', ')
     toast.show({
-      message: `${done} ${passed.length} из ${rows.length} · ${failed.length} уже изменили`,
+      message: `${done} ${passed.length} из ${rows.length} · ${why}`,
       action: onShowFailed
         ? { label: 'Показать', onSelect: () => onShowFailed(failed) }
         : undefined,

@@ -9,7 +9,7 @@ import type {
   PublicationTargets,
   PublicationWindow,
 } from '@contentops/contracts/domain/publications-screen'
-import type { Queryable } from '@contentops/db'
+import { logAction, type Queryable, type Tx } from '@contentops/db'
 import {
   type HubPublication,
   type HubPublicationTargets,
@@ -21,9 +21,18 @@ import { sql } from 'drizzle-orm'
 import { modelOf } from '../catalog/ids'
 import { requireActor } from '../commands'
 import type { ModelScope } from '../context'
-import { ApiProblem } from '../errors'
+import { ApiProblem, grantOver } from '../errors'
 import type { HandlerRegistry } from '../handlers'
+import {
+  applyPublication,
+  approveRefusal,
+  pageOf,
+  rebindPublication,
+  recordSent,
+} from '../hub/publish'
+import { onceThroughHub } from '../hub-orders/step-once'
 import { grantOf } from '../hub-orders/steps'
+import { loadRows } from '../plan/records'
 import type { Services } from '../services'
 
 /**
@@ -164,8 +173,7 @@ export function rowOf(
 /** Why there is no answer, as the screen says it; a door that refused the person is `refused`. */
 export function failed(error: unknown): 'unreachable' | 'refused' {
   if (!isHubError(error)) throw error
-  if (error.status === 401)
-    throw new ApiProblem('unauthenticated', 'Вход закончился: войдите снова')
+  if (error.status === 401) throw grantOver()
   return error.status === 403 ? 'refused' : 'unreachable'
 }
 
@@ -191,8 +199,7 @@ function refusalWords(words: string | null, reason: string | null): string {
 /** Hub's refusal of an action, said; a grant that is over ends the session. */
 function actionProblem(error: unknown, fallback: string): never {
   if (!isHubError(error)) throw error
-  if (error.status === 401)
-    throw new ApiProblem('unauthenticated', 'Вход закончился: войдите снова')
+  if (error.status === 401) throw grantOver()
   if (error.status === 403) throw new ApiProblem('forbidden', 'Это действие вашей роли не открыто')
   if (error.status === 404) throw new ApiProblem('not_found', 'Такой публикации нет')
   if (error.status === 409 || error.status === 400) {
@@ -357,6 +364,92 @@ export function publicationsHandlers(services: Services): HandlerRegistry {
           publication_id: null,
         }
       : done()
+  }
+
+  const lost = (error: unknown) => error instanceof ApiProblem && error.code === 'outcome_unknown'
+  const unknown = () =>
+    new ApiProblem('outcome_unknown', 'Ответа нет: неизвестно, сделано ли. Обновите и посмотрите')
+
+  /**
+   * An action done through Hub once per repeat key (audit 03.12.2026, W1-4): the key is claimed
+   * before Hub is asked; a lost answer keeps it, so a repeat hears «неизвестно» and Hub is not asked
+   * twice; `after` reads what the row needs once the action is done; `store` writes it back with
+   * the journal and keeps the answer under the key.
+   */
+  function once<R, P, A>(
+    ctx: Ctx,
+    body: unknown,
+    send: () => Promise<R>,
+    after: (answer: R) => Promise<P>,
+    store: (tx: Tx, answer: R, read: P) => Promise<A>,
+  ): Promise<A> {
+    return onceThroughHub(db, ctx, requireActor(ctx), body, { send, after, store, lost, unknown })
+  }
+
+  /** A publication read after an action; nothing when Hub did not answer (the next read says). */
+  const read = (door: PersonDoor, grant: string, id: number) =>
+    door
+      .publicationGet(grant, id)
+      .then((detail) => detail.publication)
+      .catch(() => null)
+
+  const labelOf = (publication: HubPublication) =>
+    `№ ${publication.id}${publication.pageLabel ? ` · ${publication.pageLabel}` : ''}`
+
+  /** The journal's line of an action: which post or page, and Hub's answer. */
+  async function journal(
+    tx: Tx,
+    model: ModelScope,
+    label: string,
+    answer: PublicationActionAnswer,
+    after: Record<string, unknown> = {},
+  ): Promise<void> {
+    await logAction(tx, {
+      modelId: model.id,
+      subjectKind: 'hub_publication',
+      subjectLabel: label,
+      after: answer.outcome === 'refused' ? { ...after, Отказ: answer.words } : after,
+      result: answer.outcome === 'refused' ? 'denied' : 'ok',
+    })
+  }
+
+  /** The plan's row of a publication: the one it was prepared from, or that follows it. */
+  async function planRowOf(q: Queryable, model: ModelScope, id: number, lock = false) {
+    const [row] = await loadRows(q, model, sql`AND r.hub_publication_id = ${id}`, lock)
+    return row ?? null
+  }
+
+  /** Why a draft made from a plan row may not be approved now (the check of «Отправить»). */
+  async function rowRefusal(model: ModelScope, id: number): Promise<string | null> {
+    const row = await planRowOf(db, model, id)
+    if (!row) return null
+    return (await approveRefusal(db, model, row))?.text ?? null
+  }
+
+  /** What the row learns of its publication at once (a status, a post); `sentBy` — approved by. */
+  async function writeBack(
+    tx: Tx,
+    model: ModelScope,
+    publication: HubPublication,
+    sentBy: string | null,
+  ): Promise<void> {
+    const row = await planRowOf(tx, model, publication.id, true)
+    const page = row ? await pageOf(tx, row.account_id) : null
+    if (!row || !page) return
+    if (sentBy) await recordSent(tx, page, row.id, publication, sentBy)
+    else await applyPublication(tx, page, row.id, publication, { force: true })
+  }
+
+  /** The row of a post that Hub drafted again («Заменить», «Не вышел») follows it to the new draft. */
+  async function follow(
+    tx: Tx,
+    model: ModelScope,
+    from: number,
+    draft: HubPublication,
+  ): Promise<void> {
+    const row = await planRowOf(tx, model, from, true)
+    const page = row ? await pageOf(tx, row.account_id) : null
+    if (row && page) await rebindPublication(tx, page, row.id, draft)
   }
 
   return {
@@ -528,86 +621,193 @@ export function publicationsHandlers(services: Services): HandlerRegistry {
       },
 
       // The actions, each done by Hub as the signed-in person (package C2, PR 3): Hub says yes or no.
+      // Each goes through Hub once per repeat key, tells the plan's row what became of its post and
+      // leaves a line in the journal (audit 03.12.2026, W1-4).
       approve: async ({ ctx, params, body }): Promise<PublicationActionAnswer> => {
         const { door, grant } = await actorDoor(ctx)
+        const actor = requireActor(ctx)
+        const model = modelOf(ctx.model)
         const id = idOf(params.publication)
-        await ofModel(ctx, door, grant, id)
-        const [result] = await door
-          .publicationApprove(grant, [{ id, version: body.version }])
-          .catch((error: unknown) => actionProblem(error, 'Пост не утвердился'))
-        if (result?.approved) return done(id)
-        return {
-          outcome: 'refused',
-          words: refusalWords(result?.words ?? null, result?.reason ?? null),
-          publication_id: id,
-        }
+        return once(
+          ctx,
+          body,
+          async () => {
+            const publication = await ofModel(ctx, door, grant, id)
+            // A draft of a plan row goes only while the row stands as it was prepared: the check of
+            // «Отправить» (a cancelled row, one changed since «Подготовить», a custom's file).
+            const refusal = await rowRefusal(model, id)
+            if (refusal) return { publication, refusal, result: null }
+            const [result] = await door
+              .publicationApprove(grant, [{ id, version: body.version }])
+              .catch((error: unknown) => actionProblem(error, 'Пост не утвердился'))
+            return { publication, refusal: null, result: result ?? null }
+          },
+          async ({ result }) =>
+            result?.approved && !result.publication
+              ? read(door, grant, id)
+              : (result?.publication ?? null),
+          async (tx, { publication, refusal, result }, now) => {
+            if (now) await writeBack(tx, model, now, result?.approved ? actor.id : null)
+            const answer: PublicationActionAnswer = result?.approved
+              ? done(id)
+              : {
+                  outcome: 'refused',
+                  words: refusal ?? refusalWords(result?.words ?? null, result?.reason ?? null),
+                  publication_id: id,
+                }
+            await journal(tx, model, labelOf(publication), answer)
+            return answer
+          },
+        )
       },
       approveMany: async ({ ctx, body }): Promise<PublicationApproveManyAnswer> => {
         const { door, grant } = await actorDoor(ctx)
+        const actor = requireActor(ctx)
         const model = modelOf(ctx.model)
-        // Only this model's drafts, as Hub cuts them for the person; another's is «нет такой» without asking Hub.
-        const drafts = await door
-          .publicationList(grant, { modelSlug: slugOf(model), status: 'draft', limit: 1000 })
-          .catch((error: unknown) => readProblem(error))
-        const ours = new Set(drafts.map((one) => one.id))
-        const asked = body.items.filter((item) => ours.has(item.id))
-        const results = asked.length
-          ? await door
-              .publicationApprove(grant, asked)
-              .catch((error: unknown) => actionProblem(error, 'Посты не утвердились'))
-          : []
-        const byId = new Map(results.map((result) => [result.id, result]))
-        return {
-          results: body.items.map((item) => {
-            if (!ours.has(item.id))
-              return { id: item.id, outcome: 'refused' as const, words: 'Такого черновика нет' }
-            const result = byId.get(item.id)
-            return result?.approved
-              ? { id: item.id, outcome: 'approved' as const, words: null }
-              : {
-                  id: item.id,
-                  outcome: 'refused' as const,
-                  words: refusalWords(result?.words ?? null, result?.reason ?? null),
-                }
-          }),
-        }
+        return once(
+          ctx,
+          body,
+          async () => {
+            // Only this model's drafts, as Hub cuts them for the person; another's is «нет такой» without asking Hub.
+            const drafts = await door
+              .publicationList(grant, { modelSlug: slugOf(model), status: 'draft', limit: 1000 })
+              .catch((error: unknown) => readProblem(error))
+            const ours = new Set(drafts.map((one) => one.id))
+            const held = new Map<number, string>()
+            for (const item of body.items) {
+              if (!ours.has(item.id)) continue
+              const refusal = await rowRefusal(model, item.id)
+              if (refusal) held.set(item.id, refusal)
+            }
+            const asked = body.items.filter((item) => ours.has(item.id) && !held.has(item.id))
+            const results = asked.length
+              ? await door
+                  .publicationApprove(grant, asked)
+                  .catch((error: unknown) => actionProblem(error, 'Посты не утвердились'))
+              : []
+            return { ours, held, results }
+          },
+          async () => null,
+          async (tx, { ours, held, results }) => {
+            for (const result of results) {
+              if (result.publication) {
+                await writeBack(tx, model, result.publication, result.approved ? actor.id : null)
+              }
+            }
+            const byId = new Map(results.map((result) => [result.id, result]))
+            const answer: PublicationApproveManyAnswer = {
+              results: body.items.map((item) => {
+                if (!ours.has(item.id))
+                  return { id: item.id, outcome: 'refused' as const, words: 'Такого черновика нет' }
+                const refusal = held.get(item.id)
+                if (refusal) return { id: item.id, outcome: 'refused' as const, words: refusal }
+                const result = byId.get(item.id)
+                return result?.approved
+                  ? { id: item.id, outcome: 'approved' as const, words: null }
+                  : {
+                      id: item.id,
+                      outcome: 'refused' as const,
+                      words: refusalWords(result?.words ?? null, result?.reason ?? null),
+                    }
+              }),
+            }
+            const approved = answer.results.filter((one) => one.outcome === 'approved')
+            await logAction(tx, {
+              modelId: model.id,
+              subjectKind: 'hub_publication',
+              subjectLabel: answer.results.map((one) => `№ ${one.id}`).join(', '),
+              after: {
+                Утверждено: approved.map((one) => one.id),
+                Отказ: answer.results
+                  .filter((one) => one.outcome === 'refused')
+                  .map((one) => `№ ${one.id}: ${one.words ?? ''}`),
+              },
+              result: approved.length > 0 ? 'ok' : 'denied',
+            })
+            return answer
+          },
+        )
       },
       cancel: async ({ ctx, params }): Promise<PublicationActionAnswer> => {
         const { door, grant } = await actorDoor(ctx)
+        const model = modelOf(ctx.model)
         const id = idOf(params.publication)
-        await ofModel(ctx, door, grant, id)
-        await door
-          .publicationCancel(grant, id)
-          .catch((error: unknown) =>
-            actionProblem(
-              error,
-              'Пост уже отдан площадке: отменить нельзя, можно убрать из расписания',
-            ),
-          )
-        return done(id)
+        return once(
+          ctx,
+          undefined,
+          async () => {
+            const publication = await ofModel(ctx, door, grant, id)
+            const cancelled = await door
+              .publicationCancel(grant, id)
+              .catch((error: unknown) =>
+                actionProblem(
+                  error,
+                  'Пост уже отдан площадке: отменить нельзя, можно убрать из расписания',
+                ),
+              )
+            return { publication, cancelled }
+          },
+          async () => null,
+          async (tx, { publication, cancelled }) => {
+            await writeBack(tx, model, cancelled, null)
+            const answer = done(id)
+            await journal(tx, model, labelOf(publication), answer)
+            return answer
+          },
+        )
       },
       withdraw: async ({ ctx, params }): Promise<PublicationActionAnswer> => {
         const { door, grant } = await actorDoor(ctx)
+        const model = modelOf(ctx.model)
         const id = idOf(params.publication)
-        await ofModel(ctx, door, grant, id)
-        const results = await door
-          .publicationWithdraw(grant, id)
-          .catch((error: unknown) => actionProblem(error, 'Пост не убрался из расписания'))
-        return withdrawn(results, 'Пост не убрался из расписания')
+        return once(
+          ctx,
+          undefined,
+          async () => {
+            const publication = await ofModel(ctx, door, grant, id)
+            const results = await door
+              .publicationWithdraw(grant, id)
+              .catch((error: unknown) => actionProblem(error, 'Пост не убрался из расписания'))
+            return { publication, answer: withdrawn(results, 'Пост не убрался из расписания') }
+          },
+          async () => read(door, grant, id),
+          async (tx, { publication, answer }, now) => {
+            if (now) await writeBack(tx, model, now, null)
+            await journal(tx, model, labelOf(publication), answer)
+            return answer
+          },
+        )
       },
       replace: async ({ ctx, params }): Promise<PublicationActionAnswer> => {
         const { door, grant } = await actorDoor(ctx)
+        const model = modelOf(ctx.model)
         const id = idOf(params.publication)
-        await ofModel(ctx, door, grant, id)
-        const draft = await door
-          .publicationReplace(grant, id)
-          .catch((error: unknown) => actionProblem(error, 'Заменить можно только убранный пост'))
-        return done(draft.id)
+        return once(
+          ctx,
+          undefined,
+          async () => {
+            const publication = await ofModel(ctx, door, grant, id)
+            const draft = await door
+              .publicationReplace(grant, id)
+              .catch((error: unknown) =>
+                actionProblem(error, 'Заменить можно только убранный пост'),
+              )
+            return { publication, draft }
+          },
+          async () => null,
+          async (tx, { publication, draft }) => {
+            // The plan's row follows its post to the new draft.
+            await follow(tx, model, id, draft)
+            const answer = done(draft.id)
+            await journal(tx, model, labelOf(publication), answer, { Замена: draft.id })
+            return answer
+          },
+        )
       },
       resolve: async ({ ctx, params, body }): Promise<PublicationActionAnswer> => {
         const { door, grant } = await actorDoor(ctx)
+        const model = modelOf(ctx.model)
         const id = idOf(params.publication)
-        await ofModel(ctx, door, grant, id)
         const answer =
           body.outcome === 'went_out'
             ? {
@@ -616,58 +816,129 @@ export function publicationsHandlers(services: Services): HandlerRegistry {
                 ...(body.platform_post_ref ? { platformPostRef: body.platform_post_ref } : {}),
               }
             : { outcome: 'did_not_go_out' as const }
-        const resolved = await door
-          .publicationResolve(grant, id, answer)
-          .catch((error: unknown) => actionProblem(error, 'Ответ не принят'))
-        return done(resolved.replacementId ?? id)
+        return once(
+          ctx,
+          body,
+          async () => {
+            const publication = await ofModel(ctx, door, grant, id)
+            const resolved = await door
+              .publicationResolve(grant, id, answer)
+              .catch((error: unknown) => actionProblem(error, 'Ответ не принят'))
+            return { publication, resolved }
+          },
+          // «Не вышел» drafts the post again: the row follows it, so it is read whole.
+          async ({ resolved }) =>
+            resolved.replacementId === null ? null : read(door, grant, resolved.replacementId),
+          async (tx, { publication, resolved }, replacement) => {
+            await writeBack(tx, model, resolved.publication, null)
+            if (replacement) await follow(tx, model, id, replacement)
+            const result = done(resolved.replacementId ?? id)
+            await journal(tx, model, labelOf(publication), result, {
+              Ответ: body.outcome === 'went_out' ? 'вышел' : 'не вышел',
+              ...(resolved.replacementId === null ? {} : { Замена: resolved.replacementId }),
+            })
+            return result
+          },
+        )
       },
       deletePost: async ({ ctx, params }): Promise<PublicationActionAnswer> => {
         const { door, grant } = await actorDoor(ctx)
+        const model = modelOf(ctx.model)
         const id = idOf(params.publication)
-        await ofModel(ctx, door, grant, id)
-        const results = await door
-          .publicationDeletePost(grant, id)
-          .catch((error: unknown) => actionProblem(error, 'Пост не удалился со стены'))
-        return withdrawn(results, 'Пост не удалился со стены')
+        return once(
+          ctx,
+          undefined,
+          async () => {
+            const publication = await ofModel(ctx, door, grant, id)
+            const results = await door
+              .publicationDeletePost(grant, id)
+              .catch((error: unknown) => actionProblem(error, 'Пост не удалился со стены'))
+            return { publication, answer: withdrawn(results, 'Пост не удалился со стены') }
+          },
+          async () => read(door, grant, id),
+          async (tx, { publication, answer }, now) => {
+            if (now) await writeBack(tx, model, now, null)
+            await journal(tx, model, labelOf(publication), answer)
+            return answer
+          },
+        )
       },
       refreshPage: async ({ ctx, params }): Promise<PublicationActionAnswer> => {
         const { door, grant } = await actorDoor(ctx)
-        await pageOfModel(ctx, door, grant, params.page)
-        try {
-          await door.publicationQueueRefresh(grant, params.page)
-        } catch (error) {
-          if (isHubError(error) && error.status === 409) {
-            return {
-              outcome: 'refused',
-              words: wordsOf(hubWords(error), 'Расписание этой страницы сейчас не читается'),
-              publication_id: null,
+        const model = modelOf(ctx.model)
+        return once(
+          ctx,
+          undefined,
+          async (): Promise<PublicationActionAnswer> => {
+            await pageOfModel(ctx, door, grant, params.page)
+            try {
+              await door.publicationQueueRefresh(grant, params.page)
+            } catch (error) {
+              if (isHubError(error) && error.status === 409) {
+                return {
+                  outcome: 'refused',
+                  words: wordsOf(hubWords(error), 'Расписание этой страницы сейчас не читается'),
+                  publication_id: null,
+                }
+              }
+              actionProblem(error, 'Расписание этой страницы сейчас не читается')
             }
-          }
-          actionProblem(error, 'Расписание этой страницы сейчас не читается')
-        }
-        return done()
+            return done()
+          },
+          async () => null,
+          async (tx, answer) => {
+            await journal(tx, model, params.page, answer)
+            return answer
+          },
+        )
       },
       withdrawPage: async ({ ctx, params }): Promise<PublicationActionAnswer> => {
         const { door, grant } = await actorDoor(ctx)
-        await pageOfModel(ctx, door, grant, params.page)
-        const results = await door
-          .publicationWithdrawPage(grant, params.page)
-          .catch((error: unknown) => actionProblem(error, 'Посты не убрались из расписания'))
-        return withdrawn(results, 'Из расписания убраны не все посты')
+        const model = modelOf(ctx.model)
+        return once(
+          ctx,
+          undefined,
+          async () => {
+            await pageOfModel(ctx, door, grant, params.page)
+            const results = await door
+              .publicationWithdrawPage(grant, params.page)
+              .catch((error: unknown) => actionProblem(error, 'Посты не убрались из расписания'))
+            return withdrawn(results, 'Из расписания убраны не все посты')
+          },
+          async () => null,
+          async (tx, answer) => {
+            await journal(tx, model, params.page, answer)
+            return answer
+          },
+        )
       },
       pageSettings: async ({ ctx, params, body }): Promise<PublicationActionAnswer> => {
         const { door, grant } = await actorDoor(ctx)
-        await pageOfModel(ctx, door, grant, params.page)
-        await door
-          .publicationSettingsUpdate(grant, params.page, {
-            enabled: body.enabled,
-            paidPriceMinMills: body.paid_price_min_mills,
-            paidPriceMaxMills: body.paid_price_max_mills,
-            repostThresholdDays: body.repost_threshold_days,
-            dailyLimit: body.daily_limit,
-          })
-          .catch((error: unknown) => actionProblem(error, 'Настройки не сохранились'))
-        return done()
+        const model = modelOf(ctx.model)
+        return once(
+          ctx,
+          body,
+          async () => {
+            await pageOfModel(ctx, door, grant, params.page)
+            await door
+              .publicationSettingsUpdate(grant, params.page, {
+                enabled: body.enabled,
+                paidPriceMinMills: body.paid_price_min_mills,
+                paidPriceMaxMills: body.paid_price_max_mills,
+                repostThresholdDays: body.repost_threshold_days,
+                dailyLimit: body.daily_limit,
+              })
+              .catch((error: unknown) => actionProblem(error, 'Настройки не сохранились'))
+            return done()
+          },
+          async () => null,
+          async (tx, answer) => {
+            await journal(tx, model, params.page, answer, {
+              Публикация: body.enabled ? 'включена' : 'выключена',
+            })
+            return answer
+          },
+        )
       },
       switches: async ({ ctx }): Promise<PublicationSwitches> => {
         const person = await personOf(services, requireActor(ctx))
@@ -687,19 +958,33 @@ export function publicationsHandlers(services: Services): HandlerRegistry {
       },
       setSwitches: async ({ ctx, body }): Promise<PublicationActionAnswer> => {
         const { door, grant } = await actorDoor(ctx)
-        await door
-          .publicationSwitchSet(
-            grant,
-            body.patches.map((patch) => ({
-              key: patch.key,
-              value: patch.value,
-              ...(patch.expected_version === undefined
-                ? {}
-                : { expectedVersion: patch.expected_version }),
-            })),
-          )
-          .catch((error: unknown) => actionProblem(error, 'Выключатель не сохранился'))
-        return done()
+        const model = modelOf(ctx.model)
+        return once(
+          ctx,
+          body,
+          async () => {
+            await door
+              .publicationSwitchSet(
+                grant,
+                body.patches.map((patch) => ({
+                  key: patch.key,
+                  value: patch.value,
+                  ...(patch.expected_version === undefined
+                    ? {}
+                    : { expectedVersion: patch.expected_version }),
+                })),
+              )
+              .catch((error: unknown) => actionProblem(error, 'Выключатель не сохранился'))
+            return done()
+          },
+          async () => null,
+          async (tx, answer) => {
+            await journal(tx, model, 'выключатели публикации', answer, {
+              Выключатели: body.patches.map((patch) => patch.key),
+            })
+            return answer
+          },
+        )
       },
     },
   }

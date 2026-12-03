@@ -85,6 +85,16 @@ describe('agentSendRefusal', () => {
     expect(agentSendRefusal({ ...ready, hub_checks: { blocked: true, findings: [] } })).toBe(
       'hub_findings',
     )
+    // A finding that only tells (`info`) does not stop the agent (audit 03.12.2026, W1-4).
+    expect(
+      agentSendRefusal({
+        ...ready,
+        hub_checks: {
+          blocked: false,
+          findings: [{ code: 'volume_high', severity: 'info', media_key: null }],
+        },
+      }),
+    ).toBeNull()
     // Nothing to send yet: the ordinary rules of «Отправить» answer.
     expect(agentSendRefusal({ ...ready, hub_status: null, hub_prepared_version: null })).toBeNull()
   })

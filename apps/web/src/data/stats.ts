@@ -1,7 +1,7 @@
 import type { ModelCode, StatsDays } from '@contentops/contracts'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useApi } from './api-session'
-import { queryKeys } from './query-keys'
+import { queryKeys, sameModelPrevious } from './query-keys'
 
 /**
  * «Статистика» (план продуктов §2.4, пакет C2): цифры Fansly одной страницы модели, прочитанные Hub, — от имени
@@ -17,7 +17,7 @@ export function useStatsScreen(model: ModelCode, page: string | undefined, days:
         query: { days, ...(page ? { page } : {}) },
         signal,
       }),
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) => sameModelPrevious(previous, query, model),
   })
 }
 

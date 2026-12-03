@@ -26,21 +26,36 @@ export const PUBLICATION_STATE_WORD: Record<PublicationState, string> = {
   cancelled: 'публикация отменена',
 }
 
-/** Hub's checks of a draft (`findings[].code`) in words; an unknown one keeps its code. */
+/**
+ * Hub's checks of a draft (`findings[].code`) in words — the codes Hub's checks really give (Hub
+ * `publication-words.ts`, its one table; audit 03.12.2026, W1-4). The row keeps the code without
+ * Hub's details (the day, the count), so the words are general; «Публикации» shows Hub's own. An
+ * unknown one keeps its code.
+ */
 const FINDING_TEXT: Record<string, string> = {
+  publish_time_past: 'Hub: время выхода уже прошло — перенесите строку',
+  publish_time_far_future: 'Hub: дата выхода больше чем через 90 дней — проверьте день и год',
+  file_of_another_model: 'Hub: файл другой модели, не модели этой страницы',
+  media_not_on_page: 'Hub: этого файла нет среди файлов страницы',
+  repost_within_threshold: 'Hub: этот файл недавно выходил или уже стоит в другой публикации',
+  posted_before: 'Hub: этот файл уже выходил на странице',
   price_range_not_set:
     'Hub: вилка цен страницы не задана — пост с ценой ждёт, пока её задаст владелец',
   price_out_of_range: 'Hub: цена вне вилки цен страницы',
-  publish_time_past: 'Hub: время выхода уже прошло — перенесите строку',
-  publish_time_far_future: 'Hub: дата выхода больше чем через 90 дней — проверьте день и год',
-  media_not_on_page: 'Hub: этого файла нет в vault страницы',
-  file_of_another_model: 'Hub: файл другой модели',
-  file_bytes_deleted: 'Hub: файл удалён из хранилища Hub — подготовьте заново',
-  duplicate_media: 'Hub: этот файл уже выходил на странице',
-  recent_repost: 'Hub: этот файл недавно выходил на странице',
-  caption_too_long: 'Hub: подпись длиннее, чем разрешает площадка',
-  tier_unknown: 'Hub: такого тира у страницы нет',
-  wall_unknown: 'Hub: такой стены у страницы нет',
+  paid_post_off_on_onlyfans: 'Hub: платные посты на OnlyFans пока выключены',
+  volume_high: 'Hub: в этот день постов больше, чем обычно',
+  daily_limit_exceeded: 'Hub: в этот день постов больше предела страницы',
+  wall_not_on_page: 'Hub: выбранной стены нет на странице',
+  wall_default_unknown: 'Hub: стена не выбрана, а основную стену страницы Hub не знает',
+  tier_not_on_page: 'Hub: выбранного уровня подписки нет на странице',
+  onlyfans_file_too_large: 'Hub: файл больше, чем Hub загружает на OnlyFans',
+  onlyfans_file_upload_unsupported: 'Hub: новый файл на OnlyFans сейчас не загрузить',
+  fansly_file_upload_unsupported: 'Hub: новые файлы на Fansly Hub пока не загружает',
+  fansly_several_tiers_unsupported:
+    'Hub: пост для нескольких уровней подписки на Fansly Hub пока не ставит',
+  platform_schedule_incomplete:
+    'Hub: расписание площадки прочитано не целиком — повтор файла мог не попасть в проверку',
+  file_deleted: 'Hub: файл удалён с сервера Hub — подготовьте заново',
 }
 
 export function findingText(code: string): string {

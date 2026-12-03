@@ -9,10 +9,11 @@ import {
 } from '@contentops/hub'
 import { sql } from 'drizzle-orm'
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import { parseCookies } from '../context'
+import { parseCookies, type RequestContext } from '../context'
 import { admittedSession } from './authenticate'
 import { applyHubPerson } from './hub-people'
 import {
+  clearedSessionCookie,
   deviceOf,
   HUB_SESSION_PREFIX,
   newSecret,
@@ -218,6 +219,57 @@ interface SignInRow extends Record<string, unknown> {
   display_name: string
   disabled_at: string | null
   hub_login: string | null
+}
+
+/**
+ * Hub said the person's grant is over (`grantOver`: a 401 of the person's door, «не активен» of «Ждут вас»): the
+ * session over that grant ends here at once with its cookie — not at the next minute's re-check, and never a loop
+ * of «войдите снова» over a cookie that still opens ContentOps (audit 03.12.2026, W1-8). Own sessions are untouched.
+ */
+export async function endOverGrant(db: Db, ctx: RequestContext, secure: boolean): Promise<void> {
+  const actor = ctx.actor
+  if (actor?.type !== 'person' || !actor.sessionId) return
+  const sessionId = actor.sessionId
+  const ended = await withActorTx(
+    db,
+    { actor: SYSTEM, action: 'auth.hubSessionEnded', requestId: ctx.requestId },
+    async (tx) => {
+      const revoked = await tx.execute(sql`
+        UPDATE sessions SET revoked_at = now()
+         WHERE id = ${sessionId}::uuid AND revoked_at IS NULL AND hub_grant IS NOT NULL`)
+      if ((revoked.rowCount ?? 0) === 0) return false
+      await logAction(tx, {
+        modelId: null,
+        subjectKind: 'principals',
+        subjectId: actor.id,
+        subjectLabel: actor.name,
+        after: { Причина: 'Hub: вход закончился' },
+      })
+      return true
+    },
+  )
+  if (ended) ctx.setHeader('Set-Cookie', clearedSessionCookie({ secure: secure || ctx.https }))
+}
+
+/**
+ * Sessions ended here end in Hub too (audit 03.12.2026, W1-8): «Выйти везде», a closed session of «Мои сессии», the
+ * owner's «Завершить сессии» — Hub ends the session each grant opened, so a grant of a closed session no longer
+ * acts for the person. After the commit, best effort: a silent Hub ends them by itself.
+ */
+export async function endHubGrants(
+  hub: HubSigninService | null | undefined,
+  grants: readonly (string | null)[],
+  log: FastifyBaseLogger,
+): Promise<void> {
+  if (!hub) return
+  for (const grant of grants) {
+    if (!grant) continue
+    try {
+      await hub.setup.hub.signOut(grant)
+    } catch (error) {
+      log.warn({ err: error }, 'hub did not take the end of a session: it ends by itself')
+    }
+  }
 }
 
 export function createHubSigninService(db: Db, setup: HubSigninSetup): HubSigninService {

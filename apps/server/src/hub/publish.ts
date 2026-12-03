@@ -45,6 +45,7 @@ import {
   draftKey,
   FINAL_STATUSES,
   fileKey,
+  findingsClear,
   HANDED_TEXT,
   kindRule,
   ONLYFANS_VAULT_ONLY,
@@ -87,7 +88,8 @@ export interface HubPublishOptions {
   waitMs?: number
 }
 
-interface Page {
+/** A page of a model as publishing through Hub sees it. */
+export interface Page {
   modelId: string
   accountId: string
   platform: values.Platform
@@ -96,7 +98,7 @@ interface Page {
   model: ModelScope
 }
 
-async function pageOf(db: Queryable, accountId: string | null): Promise<Page | null> {
+export async function pageOf(db: Queryable, accountId: string | null): Promise<Page | null> {
   if (!accountId) return null
   const { rows } = await db.execute<{
     model_id: string
@@ -210,6 +212,9 @@ export async function publicationStreams(
 
 /** A refusal in words, final: the row shows it under its buttons. */
 const refused = (code: string, text: string) => new WorkError('permanent', code, text)
+
+const PERSON_DRAFT_TEXT =
+  'Черновик в Hub сделан в «Публикациях» — правьте и утверждайте его там или отмените, чтобы подготовить заново'
 
 function isControl(error: unknown): boolean {
   return (
@@ -359,6 +364,11 @@ class Run {
         'publication_sent',
         'Публикация уже отправлена в Hub: подготовить заново можно после отмены или «не вышло»',
       )
+    }
+    // The row follows a draft a person made in «Публикации» («Заменить», «Не вышел»): ContentOps
+    // never cancels it for a second one of its own — two drafts of one row would be two posts.
+    if (row.hub_publication_id !== null && row.hub_status === 'draft' && !row.hub_content_hash) {
+      throw refused('draft_of_person', PERSON_DRAFT_TEXT)
     }
     const item = {
       id: row.item_id,
@@ -524,11 +534,7 @@ class Run {
     } else {
       if (row.hub_publication_id !== null && row.hub_status === 'draft') {
         // The row changed: the old draft goes before the new one is made.
-        await this.client
-          .cancel(row.hub_publication_id, this.context.signal)
-          .catch((error: unknown) => {
-            if (!isHubError(error, 'refused')) throw error
-          })
+        await this.cancelOld(row.hub_publication_id)
       }
       // The key names the publication this one follows: the same content after a cancel, «не
       // вышло» or a replaced draft is a new draft, while a retry of this work replays it.
@@ -578,8 +584,10 @@ class Run {
   async send(): Promise<WorkSuccess> {
     const job = this.job
     const row = await this.row()
-    const sender = job.principalId ? await principalKind(this.db, job.principalId) : null
-    if (sender === null) throw refused('sender_unknown', 'Неизвестно, кто отправляет')
+    const sentBy = job.principalId
+    const sender = sentBy ? await principalKind(this.db, sentBy) : null
+    if (sentBy === null || sender === null)
+      throw refused('sender_unknown', 'Неизвестно, кто отправляет')
     const agent = sender === 'agent'
     if (row.cancelled_at) throw refused('row_cancelled', 'Строка отменена')
     if (row.hub_publication_id === null || row.hub_version === null) {
@@ -601,8 +609,9 @@ class Run {
     // The person saw these checks: Hub's are read again, a change is shown before anything goes.
     const checks = await this.client.getPublication(id, this.context.signal)
     const changed = checks.version !== row.hub_version || checks.blocked
-    // An agent sends a draft Hub found nothing in, by Hub's word of now.
-    const findings = agent && checks.findings.length > 0
+    // An agent sends a draft Hub found nothing in, by Hub's word of now (a finding that only
+    // tells — `info` — does not stop it).
+    const findings = agent && !findingsClear(checks.findings)
     if (changed || findings || checks.status !== 'draft') {
       const failure =
         checks.status !== 'draft'
@@ -620,10 +629,10 @@ class Run {
     if (drift) throw refused(`agent_${drift}`, AGENT_SEND_TEXT[drift])
     await this.guard()
     if (agent) await this.agentGuard()
-    // What the row will publish is from no custom — for people and agents alike: a link added
-    // or a file removed since the route's check is seen here.
-    const custom = await rowCustomRefusal(this.db, this.page.model, await this.row())
-    if (custom) throw refused('from_custom', capitalize(custom.text))
+    // The row as it is now — for people and agents alike: cancelled, changed since «Подготовить»
+    // or publishing a custom's file (a link added or a file removed since the route's check).
+    const refusal = await approveRefusal(this.db, this.page.model, await this.row())
+    if (refusal) throw refused(refusal.code, refusal.text)
     const [result] = await this.client.approve(
       [{ id, version: row.hub_version }],
       this.context.signal,
@@ -641,16 +650,36 @@ class Run {
       )
     }
     const publication = result.publication ?? (await this.client.getPublication(id))
-    const sentBy = job.principalId
     return {
       report: { row_id: row.id, publication_id: id, status: publication.status },
       commit: async (tx) => {
-        await applyPublication(tx, this.page, row.id, publication, { force: true })
-        await tx.execute(sql`
-          UPDATE posting_plan_rows SET hub_sent_at = now(), hub_sent_by = ${sentBy}::uuid
-           WHERE model_id = ${this.page.modelId}::uuid AND id = ${row.id}::uuid
-             AND hub_sent_at IS NULL`)
+        await recordSent(tx, this.page, row.id, publication, sentBy)
       },
+    }
+  }
+
+  /**
+   * The old draft of a changed row, taken off before a new one is made. Hub refuses when it is
+   * no longer a draft — approved in «Публикации» and handed to the platform, or ended — and then
+   * no second publication is made in its place (it would be a duplicate post): what Hub holds now
+   * is kept on the row, and the work stops with the reason (audit 03.12.2026, W1-4).
+   */
+  private async cancelOld(id: number): Promise<void> {
+    try {
+      await this.client.cancel(id, this.context.signal)
+    } catch (error) {
+      if (!isHubError(error, 'refused')) throw error
+      const now = await this.client.getPublication(id, this.context.signal).catch(() => null)
+      if (now) await this.save(now)
+      if (isHubError(error, 'refused', 'publication_handed_to_platform')) {
+        throw refused('publication_handed', HANDED_TEXT)
+      }
+      // Still a draft, and Hub would not take it off: not this key's — a person's.
+      if (now?.status === 'draft') throw refused('draft_of_person', PERSON_DRAFT_TEXT)
+      throw refused(
+        'publication_sent',
+        'Черновик в Hub уже не черновик — подготовить заново можно после отмены или «не вышло»',
+      )
     }
   }
 
@@ -719,11 +748,33 @@ class Run {
       }
       await this.guard()
     }
+    // A draft a person made in place of ours («Заменить», «Не вышел») is not in the feed — it
+    // carries only what ContentOps' key drafted: such a row's publication is read by its id.
+    const inFeed = new Set(seen.map((publication) => publication.id))
+    const { rows: followed } = await this.db.execute<{ id: string; publication: string }>(sql`
+      SELECT id, hub_publication_id::text AS publication FROM posting_plan_rows
+       WHERE model_id = ${page.modelId}::uuid AND account_id = ${page.accountId}::uuid
+         AND hub_publication_id IS NOT NULL AND hub_content_hash IS NULL
+         AND hub_status <> ALL (${sql.param([...FINAL_STATUSES])}::text[])`)
+    const follows: { rowId: string; publication: HubPublication }[] = []
+    for (const one of followed) {
+      const id = Number(one.publication)
+      if (inFeed.has(id)) continue
+      await this.guard()
+      const publication = await this.client
+        .getPublication(id, this.context.signal)
+        .catch((error: unknown) => {
+          if (isHubError(error) && error.status === 404) return null
+          throw error
+        })
+      if (publication) follows.push({ rowId: one.id, publication })
+    }
     const workId = this.context.work.id
     return {
       report: {
         since: since?.toISOString() ?? null,
         read: seen.length,
+        followed: follows.length,
         started_at: startedAt.toISOString(),
       },
       commit: async (tx) => {
@@ -733,6 +784,7 @@ class Run {
           if (!rowId) continue
           await applyPublication(tx, page, rowId, publication)
         }
+        for (const one of follows) await applyPublication(tx, page, one.rowId, one.publication)
         await linkPublished(tx, page)
         await tx.execute(sql`
           INSERT INTO hub_sync_state AS s (
@@ -753,6 +805,75 @@ class Run {
       },
     }
   }
+}
+
+/**
+ * Whether the draft of a plan row may be approved now: the one check of «Отправить» (the work,
+ * right before Hub's approve) and of «Утвердить» in «Публикации» for a draft made from a row
+ * (audit 03.12.2026, W1-4). The row is not cancelled, not changed since «Подготовить», and what
+ * it publishes is from no custom (SPEC §7); `null` — it may.
+ */
+export async function approveRefusal(
+  q: Queryable,
+  model: ModelScope,
+  row: RowRecord,
+): Promise<{ code: string; text: string } | null> {
+  if (row.cancelled_at) return { code: 'row_cancelled', text: 'Строка плана отменена' }
+  if (row.hub_prepared_version !== null && row.row_version > row.hub_prepared_version) {
+    return {
+      code: 'draft_stale',
+      text: 'Строку плана изменили после «Подготовить» — подготовьте заново',
+    }
+  }
+  const custom = await rowCustomRefusal(q, model, row)
+  if (custom) return { code: 'from_custom', text: capitalize(custom.text) }
+  return null
+}
+
+/**
+ * The row follows its publication to the one Hub made in its place (audit 03.12.2026, W1-4):
+ * «Заменить» of a withdrawn post and «Не вышел» of an unknown one draft a new publication from
+ * the same content. The row now holds that draft — not sent, no post yet — so the plan, the
+ * matching and «Отправить» see the new one, never the old. The draft is the person's, not
+ * ContentOps': no fingerprint of ours (`hub_content_hash` NULL), so «Подготовить» never cancels
+ * it for a second one, and the status read follows it by its id — Hub's feed of changes carries
+ * only what ContentOps' key drafted.
+ */
+export async function rebindPublication(
+  tx: Tx,
+  page: Page,
+  rowId: string,
+  publication: HubPublication,
+): Promise<boolean> {
+  const result = await tx.execute(sql`
+    UPDATE posting_plan_rows SET
+      hub_publication_id = ${publication.id},
+      hub_status = ${publication.status}, hub_status_reason = ${publication.statusReason},
+      hub_status_at = ${publication.statusChangedAt ?? publication.updatedAt}::timestamptz,
+      hub_updated_at = ${publication.updatedAt}::timestamptz, hub_version = ${publication.version},
+      hub_checks = ${checksJson(publication)}::jsonb, hub_content_hash = NULL,
+      hub_sent_at = NULL, hub_sent_by = NULL, platform_post_ref = NULL, vault_album_ref = NULL,
+      ${spendApproval(publication.status)}
+     WHERE model_id = ${page.modelId}::uuid AND id = ${rowId}::uuid
+       AND hub_publication_id IS DISTINCT FROM ${publication.id}
+       AND NOT EXISTS (SELECT 1 FROM posting_plan_rows o
+                        WHERE o.hub_publication_id = ${publication.id})`)
+  return (result.rowCount ?? 0) > 0
+}
+
+/** The row's publication is approved: what Hub holds now, and who sent it (the first send only). */
+export async function recordSent(
+  tx: Tx,
+  page: Page,
+  rowId: string,
+  publication: HubPublication,
+  sentBy: string,
+): Promise<void> {
+  await applyPublication(tx, page, rowId, publication, { force: true })
+  await tx.execute(sql`
+    UPDATE posting_plan_rows SET hub_sent_at = now(), hub_sent_by = ${sentBy}::uuid
+     WHERE model_id = ${page.modelId}::uuid AND id = ${rowId}::uuid
+       AND hub_publication_id = ${publication.id} AND hub_sent_at IS NULL`)
 }
 
 async function dbNow(db: Queryable): Promise<Date> {

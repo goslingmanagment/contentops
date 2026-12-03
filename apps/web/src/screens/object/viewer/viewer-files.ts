@@ -111,11 +111,19 @@ export function viewerEntries(detail: ItemDetail, search: ObjectSearch): ViewerE
 }
 
 /**
+ * Главный файл объекта, у которого бывают версии: мастер, у фупа — монтаж (его новая версия — та же
+ * роль `montage`, аудит 03.12.2026).
+ */
+export function mainFile(detail: ItemDetail): ItemDetail['files'][number] | undefined {
+  return detail.files.find((file) => file.role === 'master' || file.role === 'montage')
+}
+
+/**
  * Версия мастера для `?v=1` и сравнения: её собственные миниатюра, превью и кадры на общих
  * с другими версиями таймкодах (DESIGN §3.5).
  */
 export function masterVersionFile(detail: ItemDetail, version: number): ViewerFile | null {
-  const master = detail.files.find((file) => file.role === 'master')
+  const master = mainFile(detail)
   if (!master) {
     return null
   }

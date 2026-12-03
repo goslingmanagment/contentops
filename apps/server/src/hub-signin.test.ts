@@ -109,8 +109,11 @@ class FakeHub implements HubSignin {
     return { kind: 'refused', reason: 'wrong', message: null }
   }
 
-  async signOut() {
-    return false
+  /** Grants Hub was asked to end, in order. */
+  readonly signedOut: string[] = []
+  async signOut(grant: string) {
+    this.signedOut.push(grant)
+    return true
   }
 }
 
@@ -511,6 +514,27 @@ describe('the silent try (a page that got 401 before the sign-in screen)', () =>
     // Pressing «Войти через хаб» takes the mark away.
     const pressed = await get('/auth/hub/start?next=%2F&prompt=1', { cookie: 'co_hub_out=1' })
     expect(setCookies(pressed)).toContain('co_hub_out=; Path=/; Max-Age=0; SameSite=Lax')
+  })
+})
+
+describe('«Выйти везде» (audit 03.12.2026, W1-8)', () => {
+  it('ends the sessions here and the grants in Hub, so a closed session no longer acts as the person', async () => {
+    const first = await signInThroughHub()
+    const second = await signInThroughHub()
+    const { rows } = await server.db.execute<{ grant: string }>(sql`
+      SELECT hub_grant AS grant FROM sessions WHERE revoked_at IS NULL AND hub_grant IS NOT NULL`)
+    const live = rows.map((row) => row.grant)
+    expect(live.length).toBeGreaterThanOrEqual(2)
+    const asked = hub.signedOut.length
+    const out = await call(server.app, {
+      method: 'POST',
+      url: '/api/v1/auth/sign-out-everywhere',
+      as: first,
+      key: newKey(),
+    })
+    expect(out.statusCode, out.body).toBe(200)
+    expect(hub.signedOut.slice(asked).sort()).toEqual([...live].sort())
+    expect((await me(second)).statusCode).toBe(401)
   })
 })
 

@@ -11,7 +11,7 @@ import {
   NotModified,
   type RequestContext,
 } from './context'
-import { ApiProblem, invalidRequest } from './errors'
+import { ApiProblem, invalidRequest, isGrantOver } from './errors'
 import { FileAnswer, sendFile } from './file-answer'
 import type { HandlerInput, HandlerRegistry } from './handlers'
 
@@ -140,6 +140,8 @@ export interface ApiRouteOptions {
   authenticate?: Authenticate
   authorize?: Authorize
   recordFailure?: RecordFailure
+  /** Hub said the caller's grant is over (`grantOver`): the session over it ends with the answer. */
+  onGrantOver?: (ctx: RequestContext) => Promise<void>
   /** Stream files from `web` instead of `X-Accel-Redirect` (development without nginx). */
   filesDirect?: boolean
 }
@@ -226,6 +228,11 @@ export function registerApiRoutes(app: FastifyInstance, options: ApiRouteOptions
           if (version !== null) reply.header(HEADER.etag, versionTag(version))
           return answer
         } catch (error) {
+          if (options.onGrantOver && isGrantOver(error)) {
+            await options.onGrantOver(ctx).catch((failure: unknown) => {
+              request.log.error({ err: failure }, 'the session over an ended grant did not end')
+            })
+          }
           await recordFailure(request, ctx, error)
           throw error
         }

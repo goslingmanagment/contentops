@@ -159,7 +159,12 @@ function PageRow({
       ) : null}
       {page.queue ? (
         <span className="text-muted-foreground text-sm">
-          {page.queue.read_at ? 'Расписание прочитано' : 'Расписание ещё не прочитано'}
+          {!page.queue.read_at
+            ? 'Расписание ещё не прочитано'
+            : page.queue.complete
+              ? 'Расписание прочитано'
+              : // Hub дочитал не всё: постов в расписании может быть больше, чем видно (аудит 03.12.2026).
+                'Расписание прочитано не целиком: постов может быть больше'}
           {page.queue.last_failure ? ' · последнее чтение не удалось' : ''}
         </span>
       ) : null}

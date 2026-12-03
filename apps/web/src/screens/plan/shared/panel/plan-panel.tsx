@@ -77,7 +77,9 @@ function PanelContent(props: PlanPanelProps) {
   const single = rows.length === 1 ? rows[0] : undefined
   if (single) {
     return (
+      // Другая строка — своя карточка: черновики полей и раскрытые блоки не переходят к ней.
       <RowDetails
+        key={single.id}
         {...props}
         row={single}
         entry={single.manifest ? props.catalog?.get(single.manifest.item_id) : undefined}

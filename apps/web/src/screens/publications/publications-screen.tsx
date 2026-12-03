@@ -102,6 +102,7 @@ export function PublicationsScreen() {
     return (
       <FieldLayout>
         <PublicationPanel
+          key={open}
           actions={actions}
           id={open}
           width="narrow"
@@ -129,7 +130,9 @@ export function PublicationsScreen() {
     <FieldLayout
       aside={
         open !== null ? (
+          // Другой пост — своя карточка: открытые подтверждения и поля не переходят к нему.
           <PublicationPanel
+            key={open}
             actions={actions}
             id={open}
             width={narrow ? 'narrow' : 'wide'}

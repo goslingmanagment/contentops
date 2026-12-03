@@ -44,7 +44,8 @@ export function OrderSection() {
 function HubOrderDetails({ summary }: { summary: NonNullable<ItemDetail['hub_order']> }) {
   const { model } = useObjectPage()
   const href = useHref()
-  const board = useHubOrderList(model.code).data?.board_url ?? null
+  // Адрес доски приходит с `?record=1` (кнопка «Новый заказ»): карточка заказа — путь доски без запроса и код.
+  const board = useHubOrderList(model.code).data?.board_url?.split('?')[0] ?? null
   return (
     <InfoSection title="Заказ в Hub">
       <StatusLine
