@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdtemp, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type Db, enqueueWork, type WorkContext, type WorkRow, WorkRunner } from '@contentops/db'
@@ -13,7 +14,7 @@ import { createWorkGate } from '../work-gate'
 import { type AuditReport, originalsAuditHandler } from './audit'
 import { type CheckOptions, type CheckReport, originalsCheckHandler } from './check'
 import { MODEL_CONFIG_KEY } from './config'
-import { listedPath, RcloneTransport, servePath } from './rclone'
+import { listedPath, postRc, RcloneTransport, servePath } from './rclone'
 import { originalStates } from './rule'
 import { originalsLine } from './summary'
 import { FakeClouds } from './testing'
@@ -431,6 +432,34 @@ describe('the nightly audit', () => {
     expect(await rowOf(revision, 'yandex')).toMatchObject({ verified_by: 'worker:originals' })
   })
 
+  it('a file moved in its cloud is looked for under its new path, not marked missing', async () => {
+    const { model, src, clouds } = await yandexModel()
+    const bytes = randomBytes(10_000)
+    const revision = await file(model, src, 'yandex_disk', 'm/old.jpg', bytes)
+    clouds.put('yadisk', 'm/old.jpg', { bytes })
+    await check(clouds)
+    expect((await rowOf(revision, 'yandex')).path).toBe('disk:/m/old.jpg')
+    // The scan saw the same object under a new path (a rename in Я.Диск).
+    clouds.remove('yadisk', 'm/old.jpg')
+    clouds.put('yadisk', 'm/new.jpg', { bytes })
+    await systemTx(db, (tx) =>
+      tx.execute(sql`
+        UPDATE source_objects o SET current_path = 'disk:/m/new.jpg', current_name = 'new.jpg'
+          FROM source_revisions r
+         WHERE r.id = ${revision}::uuid AND o.model_id = r.model_id AND o.id = r.source_object_id`),
+    )
+
+    const night = new Date('2026-12-07T00:00:00Z')
+    const report = await audit(clouds, night)
+    expect(report.enrolled.moved).toBe(1)
+    expect(await rowOf(revision, 'yandex')).toMatchObject({
+      path: 'disk:/m/new.jpg',
+      unseen_since: null,
+      missing_since: null,
+      last_seen_at: night,
+    })
+  })
+
   it('a checked copy is missing after two whole nights without it, not after one', async () => {
     const { model, src, root, clouds } = await yandexModel()
     const gone = randomBytes(10_000)
@@ -568,6 +597,31 @@ describe('the switch and the configuration', () => {
     expect(listedPath('originals/lora/yadisk/a.jpg', 'originals/lora/')).toBe('yadisk/a.jpg')
     expect(listedPath('1. PPV/a.mov', '')).toBe('1. PPV/a.mov')
     expect(listedPath('originals/loraX/a.mov', 'originals/lora')).toBe('originals/loraX/a.mov')
+  })
+
+  it('a stuck rclone fails the call in time instead of holding the slot', async () => {
+    // An rcd that takes the request and never answers (seen hanging on MEGA).
+    const dir = await mkdtemp(join(tmpdir(), 'co-rcd-'))
+    const socket = join(dir, 'rc.sock')
+    const stuck = createServer(() => {})
+    await new Promise<void>((resolve) => stuck.listen(socket, resolve))
+    try {
+      await expect(postRc(socket, 'operations/list', {}, { timeoutMs: 100 })).rejects.toMatchObject(
+        {
+          code: 'failed',
+          message: 'operations/list: rclone did not answer in 100 ms',
+        },
+      )
+      // The run's own stop is not a timeout: its reason goes through.
+      const stop = new AbortController()
+      const call = postRc(socket, 'operations/stat', {}, { signal: stop.signal })
+      stop.abort(new Error('run stopped'))
+      await expect(call).rejects.toThrow()
+      await expect(call).rejects.not.toMatchObject({ code: 'failed' })
+    } finally {
+      stuck.closeAllConnections()
+      await new Promise((resolve) => stuck.close(resolve))
+    }
   })
 })
 

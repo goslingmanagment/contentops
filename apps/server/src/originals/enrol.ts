@@ -20,12 +20,17 @@ import { UPLOADS_FOLDER } from './transport'
  *   `<mega>/Загрузки ContentOps/<ГГГГ-ММ>/<upload id>_<name>` and a Dropbox copy at
  *   `Загрузки ContentOps/<ГГГГ-ММ>/<upload id>_<name>` (the month of the upload, Moscow).
  *
- * Only rows that do not exist are added; a row already there is never changed here. Members of
- * archives are not originals; a gone object or an older revision gets no copy row.
+ * Only rows that do not exist are added; of a row already there only the origin's path changes:
+ * a file renamed or moved in its cloud is the same object under a new path (`discover.ts`), and
+ * the nightly audit looks for the origin under the ledger's path — left behind, the move would
+ * turn into a false `missing_since`. Copies stay where they were written. Members of archives are
+ * not originals; a gone object or an older revision gets no copy row.
  */
 
 export interface EnrolReport {
   origins: number
+  /** Origin rows that followed their file to a new path in its cloud. */
+  moved: number
   /** MEGA copies of source files. */
   copies: number
   /** Copies of source files in the model's own Dropbox. */
@@ -34,10 +39,17 @@ export interface EnrolReport {
   uploads: number
 }
 
-export const emptyEnrol = (): EnrolReport => ({ origins: 0, copies: 0, archive: 0, uploads: 0 })
+export const emptyEnrol = (): EnrolReport => ({
+  origins: 0,
+  moved: 0,
+  copies: 0,
+  archive: 0,
+  uploads: 0,
+})
 
 export function addEnrol(total: EnrolReport, add: EnrolReport): void {
   total.origins += add.origins
+  total.moved += add.moved
   total.copies += add.copies
   total.archive += add.archive
   total.uploads += add.uploads
@@ -68,7 +80,21 @@ export async function enrolOriginals(q: Queryable, model: ConfiguredModel): Prom
     ${originRows(model.id, await notOriginals(q, model.id))}
     ON CONFLICT (model_id, source_revision_id, place) WHERE source_revision_id IS NOT NULL
     DO NOTHING`)
-  const report: EnrolReport = { ...emptyEnrol(), origins: rowCount ?? 0 }
+  // The current revision of a live object lies under the object's path now.
+  const moved = await q.execute(sql`
+    UPDATE original_copies c
+       SET path = o.current_path
+      FROM source_revisions r
+      JOIN source_objects o ON o.model_id = r.model_id AND o.id = r.source_object_id
+     WHERE c.model_id = ${model.id}::uuid AND c.role = 'origin'
+       AND r.model_id = c.model_id AND r.id = c.source_revision_id
+       AND o.current_revision_id = r.id AND o.gone_since IS NULL AND NOT o.is_dir
+       AND o.archive_revision_id IS NULL AND c.path IS DISTINCT FROM o.current_path`)
+  const report: EnrolReport = {
+    ...emptyEnrol(),
+    origins: rowCount ?? 0,
+    moved: moved.rowCount ?? 0,
+  }
   const { mega, dropbox } = model.config
   for (const kind of ['yandex_disk', 'dropbox'] as const satisfies readonly OriginKind[]) {
     const folder = model.config.copies[kind]

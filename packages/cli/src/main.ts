@@ -1,5 +1,9 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { createWriteStream } from 'node:fs'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import type { ReadableStream as WebReadableStream } from 'node:stream/web'
 import { createApiClient, errorFrom, type FetchLike } from '@contentops/contracts/api/client'
 import { ApiError } from '@contentops/contracts/api/errors'
 import { newIdempotencyKey } from '@contentops/contracts/api/idempotency-key'
@@ -229,14 +233,30 @@ class Session {
       headers: { Accept: '*/*' },
     })
     if (!response.ok) throw await errorFrom(response)
-    const bytes = Buffer.from(await response.arrayBuffer())
     const file = resolve(this.io.cwd, this.out)
-    await writeFile(file, bytes)
-    this.print({
-      file,
-      size_bytes: bytes.length,
-      content_type: response.headers.get('content-type'),
-    })
+    // Straight to the disk: a master of several gigabytes never sits in memory whole.
+    let size = 0
+    try {
+      if (response.body) {
+        await pipeline(
+          Readable.fromWeb(response.body as WebReadableStream<Uint8Array>),
+          async function* (chunks: AsyncIterable<Uint8Array>) {
+            for await (const chunk of chunks) {
+              size += chunk.length
+              yield chunk
+            }
+          },
+          createWriteStream(file),
+        )
+      } else {
+        await writeFile(file, new Uint8Array(0))
+      }
+    } catch (error) {
+      // A broken download leaves no half of a file that looks whole.
+      await rm(file, { force: true })
+      throw error
+    }
+    this.print({ file, size_bytes: size, content_type: response.headers.get('content-type') })
     return EXIT.ok
   }
 

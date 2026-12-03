@@ -266,11 +266,8 @@ describe('WorkRunner', () => {
     await succeeded(row.id)
     expect(calls).toBe(3)
     expect(await work(row.id)).toMatchObject({ attempt_no: 1, output_ref: 'done' })
-    expect((await events(row.id)).map((e) => e.action)).toEqual([
-      'work.deferred',
-      'work.deferred',
-      'work.succeeded',
-    ])
+    // A deferral leaves no journal row: only the outcome of the attempt that ran.
+    expect((await events(row.id)).map((e) => e.action)).toEqual(['work.succeeded'])
   })
 
   it('after a crash the work is picked up only when the lease expires', async () => {

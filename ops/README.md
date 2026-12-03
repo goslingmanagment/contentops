@@ -172,7 +172,9 @@
 
   Caddy сам ставит `X-Forwarded-For` (адрес браузера) и `X-Forwarded-Proto: https`; nginx
   стека передаёт их `web` (`TRUSTED_PROXY` — подсеть стека): защита входа считает адрес
-  браузера, cookie сессии получает `Secure`. На адресах tailnet и VPN — обычный HTTP, cookie
+  браузера, cookie сессии получает `Secure`. Без `X-Forwarded-Proto: https` (VPN, tailnet)
+  nginx не верит тому, что браузер пишет о своём адресе, и передаёт адрес соединения; участника
+  VPN, который подделает и этот заголовок, отличит только свой порт Caddy в туннеле. На адресах tailnet и VPN — обычный HTTP, cookie
   там без `Secure`, и оба входа работают как раньше.
 - Проверка: `curl -fsS https://contentops.gosling-agency.ru/healthz`. Закрыть адрес — убрать
   блок и `systemctl reload caddy`.
@@ -258,11 +260,9 @@ Hub, открывает ContentOps без второго пароля. Паро�
   повтор ничего не меняет:
   `docker compose run --rm -T -e CONTENTOPS_OWNER_PASSWORD -v /etc/contentops/bootstrap.json:/bootstrap.json:ro web node dist/db.js bootstrap /bootstrap.json`.
   Сброс пароля человека — `node dist/db.js reset-password <логин>` тем же способом.
-- Пробный каталог для прогонов до этапа 3 (вымышленный, около 100 объектов Лоры; модель с
-  объектами не трогает): `docker compose run --rm -T web node dist/seed.js lora`.
-  С `--media` (в контейнере `worker`: там корни хранилища) у файлов настоящие байты —
-  испытательные таблицы и градиенты FFmpeg и sharp, без людей, — а миниатюры, превью и кадры
-  собирают роли воркеров: `docker compose run --rm -T worker node dist/seed.js lora --media`.
+- Пробного каталога в образе нет (с 04.12.2026): с этапа 3 в ВМ настоящая база, а вымышленный
+  каталог несёт людей с паролем разработки. Он — только для стенда разработки и тестов, из
+  исходников: `pnpm --filter @contentops/server seed lora [--media] [--plan]`.
 - Хранилище и медиаконвейер (`node dist/ops.js` в контейнере `worker`): `verify-blobs --wait`
   — сверка хэшей и список блобов без ссылок; `purge-blobs --report <id>` — что удалила бы
   команда владельца по отчёту (с `--yes` — удаляет; это стоп-лист, только владелец). До

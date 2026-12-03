@@ -2,6 +2,7 @@ import { hostname } from 'node:os'
 import {
   createDb,
   createPool,
+  type Db,
   resumeSwitch,
   runMigrations,
   type values,
@@ -11,6 +12,7 @@ import {
 } from '@contentops/db'
 import { createHubAgentKeys, createHubSignin, createPersonDoor } from '@contentops/hub'
 import type { ToolVersions } from '@contentops/media'
+import { sql } from 'drizzle-orm'
 import type { Logger } from 'pino'
 import { configuredProviders, envProviders } from './annotation/providers'
 import { annotateHandler } from './annotation/work'
@@ -255,6 +257,30 @@ async function waitForStorage(config: Config, logger: Logger): Promise<void> {
   }
 }
 
+const DATABASE_WAIT_MS = 5_000
+
+/**
+ * The database answers before the role touches it: a worker started while PostgreSQL restarts
+ * (the night's compaction of the VM's disk, a deploy) waits here, says so once and goes on,
+ * instead of failing its start on the first query and starting again in a loop.
+ */
+async function waitForDatabase(db: Db, logger: Logger): Promise<void> {
+  let warned = false
+  for (;;) {
+    try {
+      await db.execute(sql`SELECT 1`)
+      if (warned) logger.info('the database answers: the worker starts')
+      return
+    } catch (error) {
+      if (!warned) {
+        logger.warn({ err: error }, 'the database does not answer: the worker waits')
+        warned = true
+      }
+      await new Promise((resolve) => setTimeout(resolve, DATABASE_WAIT_MS))
+    }
+  }
+}
+
 /**
  * The hourly Hub poll of the pages (SPEC §8.1) with matching after it, the history pass (SPEC
  * §7) and the publication of plan rows through Hub (SPEC §7, 5б), role `worker`; nothing
@@ -326,6 +352,7 @@ async function runWorker(role: WorkRole, config: Config, logger: Logger): Promis
     tmpRoot: required(config.TMP_ROOT, 'TMP_ROOT'),
   })
   const owner = `${role}:${hostname()}:${process.pid}`
+  await waitForDatabase(db, logger)
   // Interrupted file operations of this role are settled against the disk before any claim
   // (schema §9.3 «Операции с файлами»).
   const reconciled = await reconcileStorage(db, store, `${role}:`)

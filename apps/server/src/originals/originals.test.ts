@@ -471,6 +471,40 @@ describe('«надёжен»: two clouds, checked, seen', () => {
     expect(await stateOf(model, revision)).toMatchObject({ places: 2, reliable: true })
   })
 
+  it('a cloud the last night did not find, or not confirmed lately, does not count', async () => {
+    // The first night without it: `unseen_since` only, `missing_since` waits for the second.
+    await db.execute(sql`
+      UPDATE original_copies SET unseen_since = now()
+       WHERE source_revision_id = ${revision}::uuid AND place = 'mega'`)
+    expect(await stateOf(model, revision)).toMatchObject({
+      places: 1,
+      reliable: false,
+      releasable: false,
+    })
+    await db.execute(sql`
+      UPDATE original_copies SET unseen_since = NULL
+       WHERE source_revision_id = ${revision}::uuid AND place = 'mega'`)
+    expect(await stateOf(model, revision)).toMatchObject({ places: 2, reliable: true })
+    // Checked long ago and no listing has seen it since (the audit broke or did not run).
+    await db.execute(sql`
+      UPDATE original_copies SET verified_at = now() - interval '3 days', last_seen_at = NULL
+       WHERE source_revision_id = ${revision}::uuid AND place = 'mega'`)
+    expect(await stateOf(model, revision)).toMatchObject({ places: 1, releasable: false })
+    await db.execute(sql`
+      UPDATE original_copies SET last_seen_at = now() - interval '37 hours'
+       WHERE source_revision_id = ${revision}::uuid AND place = 'mega'`)
+    expect(await stateOf(model, revision)).toMatchObject({ places: 1, releasable: false })
+    // The night's listing found it again.
+    await db.execute(sql`
+      UPDATE original_copies SET last_seen_at = now() - interval '20 hours'
+       WHERE source_revision_id = ${revision}::uuid AND place = 'mega'`)
+    expect(await stateOf(model, revision)).toMatchObject({
+      places: 2,
+      reliable: true,
+      releasable: true,
+    })
+  })
+
   it('another node under the path or another size drops the check', async () => {
     await db.execute(sql`
       UPDATE original_copies SET object_ref = 'node-new'

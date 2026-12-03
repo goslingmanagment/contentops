@@ -138,22 +138,33 @@ async function pageOf(db: Db, accountId: string | null): Promise<Page | null> {
   }
 }
 
+/** A page whose last run Hub refused (401/403) waits this long before the next try. */
+export const REFUSED_HOLD_MS = 60 * 60_000
+
 /**
  * Streams of the scheduler: one per page and dataset, for pages with a Hub page code whose
- * «Получать данные» is on. Nothing without the key in the environment; a key Hub refused since
- * this process started is not tried again until it changes (a new key means a restart).
+ * «Получать данные» is on. Nothing without the key in the environment. A page whose last run
+ * since this process started Hub refused (401/403) is held for `REFUSED_HOLD_MS`, not every
+ * minute and not for good: one refusal — a Hub restarting, a page taken off the key — never
+ * stops the other pages, and the page itself is tried again an hour later (a new key means a
+ * restart, which forgets the refusal at once).
  */
 export async function hubStreams(
   db: Db,
   options: { configured: boolean; since: Date },
 ): Promise<PeriodicStream[]> {
   if (!options.configured) return []
-  const { rows: refused } = await db.execute(sql`
-    SELECT 1 FROM work_operations
-     WHERE kind = 'hub_sync' AND state = 'failed' AND error_code = 'auth_rejected'
-       AND finished_at > ${options.since.toISOString()}::timestamptz
-     LIMIT 1`)
-  if (refused.length > 0) return []
+  const { rows: refused } = await db.execute<{ account_id: string }>(sql`
+    SELECT account_id FROM (
+      SELECT DISTINCT ON (account_id) account_id, state, error_code, finished_at
+        FROM work_operations
+       WHERE kind = 'hub_sync' AND account_id IS NOT NULL AND state IN ('succeeded', 'failed')
+         AND finished_at > ${options.since.toISOString()}::timestamptz
+       ORDER BY account_id, finished_at DESC
+    ) last
+     WHERE state = 'failed' AND error_code = 'auth_rejected'
+       AND finished_at > now() - ${REFUSED_HOLD_MS}::bigint * interval '1 millisecond'`)
+  const held = new Set(refused.map((row) => row.account_id))
   const { rows: pages } = await db.execute<{
     model_id: string
     id: string
@@ -164,6 +175,7 @@ export async function hubStreams(
      ORDER BY a.model_id, a.position, a.id`)
   const streams: PeriodicStream[] = []
   for (const page of pages) {
+    if (held.has(page.id)) continue
     const scope = { modelId: page.model_id, accountId: page.id }
     if (!(await isSwitchOn(db, 'hub.receive', scope))) continue
     for (const dataset of STREAMS_OF[page.platform]) {

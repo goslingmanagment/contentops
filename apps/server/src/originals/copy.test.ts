@@ -372,6 +372,11 @@ describe('a copy the check found wrong', () => {
     expect(await copy(clouds)).toMatchObject({ taken: 1, copied: 0 })
     expect(await check(clouds)).toMatchObject({ mismatched: 1 })
     expect((await rowOf({ revision }, 'mega')).error).toMatch(/^mismatch: /)
+    // Not before the retry the check set: a copy that keeps failing does not go up every pass.
+    expect(await copy(clouds)).toMatchObject({ due: 0, copied: 0 })
+    await db.execute(sql`
+      UPDATE original_copies SET next_try_at = now() - interval '1 minute'
+       WHERE source_revision_id = ${revision}::uuid AND place = 'mega'`)
 
     expect(await copy(clouds)).toMatchObject({ moved_aside: 1, copied: 1 })
     expect(clouds.objects.get('mega')?.get(target)?.bytes).toEqual(bytes)

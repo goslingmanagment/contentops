@@ -584,9 +584,23 @@ describe('the staging hold', () => {
   async function intakeBytes(): Promise<number> {
     const { rows } = await db.execute<{ bytes: string | null }>(sql`
       SELECT sum(byte_size)::text AS bytes FROM inbox_drafts
-       WHERE state <> 'resolved' AND source_sha256 IS NOT NULL AND master_verified_at IS NULL`)
+       WHERE state <> 'resolved' AND source_sha256 IS NOT NULL AND master_verified_at IS NULL
+         AND blocked_reason IS NULL`)
     return Number(rows[0]?.bytes ?? 0)
   }
+
+  it('a blocked draft does not fill the prefetch budget of every model', async () => {
+    const before = await stagedAhead(db, staging)
+    const sha = sha256(randomBytes(1_000))
+    const id = await draft(model, box, { revision: await revision(model, box, sha) }, sha)
+    expect((await stagedAhead(db, staging)) - before).toBe(2000)
+    // The master failed: the draft waits for a person, not for the encoder.
+    await systemTx(db, (tx) =>
+      tx.execute(sql`
+        UPDATE inbox_drafts SET blocked_reason = 'master_failed' WHERE id = ${id}::uuid`),
+    )
+    expect(await stagedAhead(db, staging)).toBe(before)
+  })
 
   it('is held until its original is reliable, and counts in the prefetch budget', async () => {
     const file = await staged()

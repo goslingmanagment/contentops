@@ -10,8 +10,11 @@ import { isExcluded, MODEL_CONFIG_KEY, type OriginKind, parseModelConfig } from 
  * is not inside an archive, or a registered web upload. Per original:
  *
  * - *надёжен* (`reliable`) — two different clouds hold it, each checked byte for byte
- *   (`verified_at`) and still seen (`missing_since` empty); a new object under the path drops the
- *   check by itself (trigger of 0027);
+ *   (`verified_at`), not lost (`missing_since`) and not unseen either (`unseen_since`: the first
+ *   night the audit did not find it already takes the cloud off), and confirmed within
+ *   `CONFIRMED_WITHIN_HOURS` by the check or the nightly audit — a cloud whose listing broke or
+ *   was not run stops counting a day and a half after its last confirmation; a new object under
+ *   the path drops the check by itself (trigger of 0027);
  * - *решён* (`decided`) — ContentOps has what it needs from these bytes: the master is built,
  *   checked and on our disk (acceptance by a person is not awaited), or ContentOps decided there
  *   will be none — rejected by a person with a reason, an alias of accepted bytes, not content or
@@ -29,6 +32,18 @@ import { isExcluded, MODEL_CONFIG_KEY, type OriginKind, parseModelConfig } from 
  */
 
 export type OriginalKind = 'revision' | 'upload'
+
+/**
+ * A copy counts as a place this long after its last confirmation (`verified_at` of the check,
+ * `last_seen_at` of the nightly audit): the audit lists every cloud once a day, the rest is slack
+ * for a late run.
+ */
+export const CONFIRMED_WITHIN_HOURS = 36
+
+/** A row of `original_copies` (alias `c`) that counts as a place of its original. */
+export const COUNTED_COPY = sql.raw(`c.verified_at IS NOT NULL AND c.missing_since IS NULL
+         AND c.unseen_since IS NULL
+         AND GREATEST(c.verified_at, c.last_seen_at) >= now() - interval '${CONFIRMED_WITHIN_HOURS} hours'`)
 export type Holder = 'yandex_disk' | 'dropbox' | 'web_upload'
 
 export interface OriginalState extends Record<string, unknown> {
@@ -175,8 +190,7 @@ export function originalsSql(
       SELECT COALESCE(c.source_revision_id, c.web_upload_id) AS original_id,
              count(DISTINCT c.place)::int AS n
         FROM original_copies c
-       WHERE c.model_id = ${modelId}::uuid AND c.verified_at IS NOT NULL
-         AND c.missing_since IS NULL
+       WHERE c.model_id = ${modelId}::uuid AND ${COUNTED_COPY}
        GROUP BY 1
     ),
     decided AS (
@@ -208,8 +222,8 @@ export function originalsSql(
 
 /**
  * «Надёжен» for one original outside the rule's query — the same count as its `places`: different
- * clouds that hold it checked and still seen, two or more. `model`, `revision`, `upload` — SQL of
- * the columns of the outer query.
+ * clouds that hold it checked, still seen and confirmed lately, two or more. `model`, `revision`,
+ * `upload` — SQL of the columns of the outer query.
  */
 export function reliableSql(model: SQL, original: { revision: SQL } | { upload: SQL }): SQL {
   const which =
@@ -217,8 +231,7 @@ export function reliableSql(model: SQL, original: { revision: SQL } | { upload: 
       ? sql`c.source_revision_id = ${original.revision}`
       : sql`c.web_upload_id = ${original.upload}`
   return sql`((SELECT count(DISTINCT c.place) FROM original_copies c
-                WHERE c.model_id = ${model} AND ${which}
-                  AND c.verified_at IS NOT NULL AND c.missing_since IS NULL) >= 2)`
+                WHERE c.model_id = ${model} AND ${which} AND ${COUNTED_COPY}) >= 2)`
 }
 
 /** The rule for a model, ready to read: the query with what the import's rules settle. */

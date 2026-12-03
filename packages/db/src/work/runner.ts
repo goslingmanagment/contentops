@@ -512,7 +512,11 @@ export class WorkRunner {
     })
   }
 
-  /** Runs a fenced write with the typed `work.<outcome>` journal event in one transaction. */
+  /**
+   * Runs a fenced write with the typed `work.<outcome>` journal event in one transaction. A
+   * deferral writes no event: a fetch waiting for room repeats it every minute, and those rows
+   * were most of the journal (2.85 million on the pilot by 02.12.2026).
+   */
   private async outcome(
     job: Running,
     outcome: 'succeeded' | 'retry' | 'failed' | 'returned' | 'paused' | 'deferred',
@@ -529,6 +533,7 @@ export class WorkRunner {
       },
       async (tx) => {
         if (!(await write(tx))) return false
+        if (outcome === 'deferred') return true
         const { rows } = await tx.execute<{
           error_code: string | null
           paused_reason: string | null
@@ -541,9 +546,7 @@ export class WorkRunner {
           after: {
             kind: work.kind,
             attempt:
-              outcome === 'returned' || outcome === 'paused' || outcome === 'deferred'
-                ? work.attemptNo - 1
-                : work.attemptNo,
+              outcome === 'returned' || outcome === 'paused' ? work.attemptNo - 1 : work.attemptNo,
             generation: work.fenceGeneration,
             outcome,
             error_code:
