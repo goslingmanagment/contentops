@@ -3,6 +3,7 @@ import { ROLE_LABEL } from '@contentops/contracts/domain/people'
 import { logAction, type Tx } from '@contentops/db'
 import { hash } from '@node-rs/argon2'
 import { sql } from 'drizzle-orm'
+import { endHubGrants } from '../auth/hub-signin'
 import { temporaryPassword } from '../auth/secrets'
 import { checkVersion, instant, isUuid } from '../commands'
 import { ApiProblem } from '../errors'
@@ -45,7 +46,7 @@ async function lockPerson(tx: Tx, id: string): Promise<RightsRow> {
   return row
 }
 
-export function peopleHandlers({ db, command }: Services): HandlerRegistry {
+export function peopleHandlers({ db, command, hubSignin }: Services): HandlerRegistry {
   return {
     admin: {
       people: async () => ({ items: await listPeople(db), next_cursor: null }),
@@ -134,12 +135,15 @@ export function peopleHandlers({ db, command }: Services): HandlerRegistry {
           return after
         }),
 
-      revokePersonSessions: ({ params, body, ctx }) =>
-        command({ ctx, body }, async (tx) => {
+      revokePersonSessions: async ({ params, body, ctx }) => {
+        const grants: (string | null)[] = []
+        const answer = await command({ ctx, body }, async (tx) => {
           const row = await lockPerson(tx, params.person)
-          const revoked = await tx.execute(sql`
+          const revoked = await tx.execute<{ hub_grant: string | null }>(sql`
             UPDATE sessions SET revoked_at = now()
-             WHERE principal_id = ${row.id}::uuid AND revoked_at IS NULL AND expires_at > now()`)
+             WHERE principal_id = ${row.id}::uuid AND revoked_at IS NULL AND expires_at > now()
+            RETURNING hub_grant`)
+          grants.push(...revoked.rows.map((one) => one.hub_grant))
           await logAction(tx, {
             modelId: null,
             subjectKind: 'principals',
@@ -149,7 +153,11 @@ export function peopleHandlers({ db, command }: Services): HandlerRegistry {
             after: { Сессии: '0' },
           })
           return personById(tx, row.id)
-        }),
+        })
+        // Hub ends the sessions those grants opened (W1-8), after the commit.
+        await endHubGrants(hubSignin, grants, ctx.log)
+        return answer
+      },
 
       revokeAccess: ({ params, body, ctx }) =>
         command({ ctx, body }, async (tx, actor) => {

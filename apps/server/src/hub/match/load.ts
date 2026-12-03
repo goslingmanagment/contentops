@@ -1,6 +1,7 @@
 import type { Queryable } from '@contentops/db'
 import { type SQL, sql } from 'drizzle-orm'
 import { standingEvidence } from '../../plan/records'
+import { NOT_OUT_STATUSES } from '../publish-rules'
 import { type NameCore, nameCore } from './names'
 
 /**
@@ -737,20 +738,32 @@ export function confirmedPairs(
 /**
  * Plan rows, posts and vault albums linked exactly through a Hub publication (stage 5б, SPEC §7,
  * `0009_publications`): such a row and such a post are never matched — the publication links
- * them (`linkPublished`).
+ * them (`linkPublished`). A row whose publication ended without going out (cancelled, withdrawn,
+ * «не вышло», rejected, missed) and holds no post is matched again: it was posted some other way,
+ * or not at all (audit 03.12.2026, W1-4).
  */
 export async function publicationLinks(
   q: Queryable,
   page: Page,
 ): Promise<{ rows: Set<string>; refs: Set<string>; albums: Set<string> }> {
-  const { rows } = await q.execute<{ id: string; post: string | null; album: string | null }>(sql`
-    SELECT r.id, r.platform_post_ref AS post, r.vault_album_ref AS album FROM posting_plan_rows r
+  const { rows } = await q.execute<{
+    id: string
+    post: string | null
+    album: string | null
+    held: boolean
+  }>(sql`
+    SELECT r.id, r.platform_post_ref AS post, r.vault_album_ref AS album,
+           (r.platform_post_ref IS NOT NULL OR r.vault_album_ref IS NOT NULL
+            OR (r.hub_publication_id IS NOT NULL
+                AND NOT coalesce(r.hub_status = ANY(${sql.param([...NOT_OUT_STATUSES])}::text[]),
+                                 false))) AS held
+      FROM posting_plan_rows r
      WHERE r.model_id = ${page.modelId}::uuid AND r.account_id = ${page.accountId}::uuid
        AND (r.hub_publication_id IS NOT NULL OR r.platform_post_ref IS NOT NULL
             OR r.vault_album_ref IS NOT NULL)`)
   // The same sets `is_publication_post` / `is_publication_album` (0009) answer, read once a run.
   return {
-    rows: new Set(rows.map((row) => row.id)),
+    rows: new Set(rows.filter((row) => row.held).map((row) => row.id)),
     refs: new Set(rows.flatMap((row) => (row.post ? [row.post] : []))),
     albums: new Set(rows.flatMap((row) => (row.album ? [row.album] : []))),
   }

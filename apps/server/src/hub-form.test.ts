@@ -177,6 +177,20 @@ describe('the form on ContentOps’ page', () => {
     expect(silent.json().message).toMatch(/^Вход сейчас недоступен/)
   })
 
+  it('on the VPN and the tailnet the owner signs in with his own password: no button to Hub there (W1-8)', async () => {
+    hub.answer = { kind: 'refused', reason: 'owner', message: null }
+    const vpn = await server.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/sign-in',
+      headers: { host: '10.66.66.1:8088', 'x-forwarded-for': '203.0.113.12' },
+      payload: { login: OWNER.login, password: OWNER.password },
+    })
+    expect(vpn.statusCode, vpn.body).toBe(200)
+    expect(sessionOf(vpn)).not.toBe('')
+    // On the public name the refusal stands: the button leads to Hub's own sign-in.
+    expect((await signIn(OWNER.login, OWNER.password)).statusCode).toBe(403)
+  })
+
   it('says each refusal of Hub in words: the owner, no access, locked', async () => {
     hub.answer = { kind: 'refused', reason: 'owner', message: null }
     const owner = await signIn('admin', 'x')

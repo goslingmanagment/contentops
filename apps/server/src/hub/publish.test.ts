@@ -407,6 +407,59 @@ describe('«Подготовить»', () => {
     })
   })
 
+  it('a changed row whose draft went to the platform meanwhile makes no second post (W1-4)', async () => {
+    const row = await put({ item_id: 'SET-074', date: day(4), time: '11:00' })
+    const first = await prepared(row.id)
+    const id = first.hub?.publication?.id as number
+    // Approved in «Публикации» and handed to the platform; ContentOps still holds a draft.
+    hub.publication(id).status = 'scheduled'
+    const made = hub.publications.size
+    const changed = await call(server.app, {
+      method: 'PATCH',
+      url: `/api/v1/lora/plan/rows/${row.id}`,
+      as: diana.session,
+      key: newKey(),
+      ifMatch: first.version,
+      body: { caption: 'Another fictional caption' },
+    })
+    expect(changed.statusCode, changed.body).toBe(200)
+    expect((await command(row.id, 'prepare')).statusCode).toBe(202)
+    expect(await runRow(row.id)).toMatchObject({
+      state: 'failed',
+      error_code: 'publication_handed',
+    })
+    expect(hub.publications.size).toBe(made)
+    expect((await rowOf(row.id)).hub?.publication).toMatchObject({ id, hub_status: 'scheduled' })
+  })
+
+  it('a row following a draft a person made in «Публикации» is not prepared over it (W1-4)', async () => {
+    const row = await put({ item_id: 'SET-074', date: day(4), time: '12:00' })
+    const first = await prepared(row.id)
+    // «Заменить» in «Публикации» moved the row to the person's draft: no fingerprint of ours.
+    await withActorTx(
+      db,
+      { actor: SYSTEM_ACTOR('test'), action: 'test.follow', requestId: randomUUID() },
+      (tx) =>
+        tx.execute(
+          sql`UPDATE posting_plan_rows SET hub_content_hash = NULL WHERE id = ${row.id}::uuid`,
+        ),
+    )
+    const made = hub.publications.size
+    const changed = await call(server.app, {
+      method: 'PATCH',
+      url: `/api/v1/lora/plan/rows/${row.id}`,
+      as: diana.session,
+      key: newKey(),
+      ifMatch: first.version,
+      body: { caption: 'Another fictional caption' },
+    })
+    expect(changed.statusCode, changed.body).toBe(200)
+    expect((await command(row.id, 'prepare')).statusCode).toBe(202)
+    expect(await runRow(row.id)).toMatchObject({ state: 'failed', error_code: 'draft_of_person' })
+    expect(hub.publications.size).toBe(made)
+    expect(hub.publication(first.hub?.publication?.id as number).status).toBe('draft')
+  })
+
   it('waits for the platform copy while it is being built', async () => {
     const row = await put({ item_id: 'SET-074', time: '18:00' })
     const files = await db.execute<{ version_id: string }>(sql`

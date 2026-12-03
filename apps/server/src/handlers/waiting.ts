@@ -2,6 +2,7 @@ import type { HubMatter, Waiting } from '@contentops/contracts/domain/waiting'
 import { sql } from 'drizzle-orm'
 import { modelOf } from '../catalog/ids'
 import { requireActor } from '../commands'
+import { grantOver } from '../errors'
 import type { HandlerRegistry } from '../handlers'
 import type { Services } from '../services'
 import { hubSlugOf } from './publications'
@@ -29,6 +30,7 @@ export function ownHref(
     kind: string
     object?: { type: string; id: string } | null
     pageLabels: readonly string[]
+    link?: string | null
   },
 ): string | null {
   const page = matter.pageLabels[0]
@@ -43,6 +45,9 @@ export function ownHref(
   if (object?.type === 'custom_order' && /^\d+$/.test(object.id)) {
     return `/${model}/shooting?${new URLSearchParams({ order: `K-${object.id}` })}`
   }
+  // «Утвердить неделю» leads to that week of the plan (Hub's link names it: `…/plan/w/2026-W49`).
+  const week = /\/plan\/w\/(\d{4}-W\d{2})/.exec(matter.link ?? '')?.[1]
+  if (matter.kind.startsWith('content.') && week) return `/${model}/plan/w/${week}`
   if (matter.kind.startsWith('content.')) return `/${model}/plan`
   return null
 }
@@ -65,6 +70,8 @@ export function waitingHandlers({ db, secrets, hubSignin }: Services): HandlerRe
           SELECT coalesce('hub' = ANY(hub_products), false) AS hub FROM principals WHERE id = ${actor.id}::uuid`)
         const hasHub = held[0]?.hub === true
         if (answer === 'unreachable') return { hub: 'unreachable', matters: [] }
+        // Hub: the grant is no longer active — the session over it ends, never an empty «Ждут вас».
+        if (answer === null) throw grantOver()
         const { rows: pages } = await db.execute<{ ref: string }>(sql`
           SELECT hub_page_ref AS ref FROM accounts
            WHERE model_id = ${model.id}::uuid AND hub_page_ref IS NOT NULL`)
@@ -72,7 +79,7 @@ export function waitingHandlers({ db, secrets, hubSignin }: Services): HandlerRe
         // By Hub's model, like every other screen (`HUB_MODEL_MAP` read backwards); an older Hub that names no
         // models — by the pages bound here.
         const slug = hubSlugOf(hubSignin.setup.modelMap, model)
-        const matters: HubMatter[] = (answer ?? [])
+        const matters: HubMatter[] = answer
           .filter((matter) =>
             matter.models !== undefined
               ? matter.models.length === 0 || matter.models.includes(slug)

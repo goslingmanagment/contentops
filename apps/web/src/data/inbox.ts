@@ -75,6 +75,22 @@ export function useInboxList(model: ModelCode, view: InboxView = 'active', enabl
 }
 
 /**
+ * Группа из адреса, которой нет на загруженных страницах списка (их по 100): её берут по ID, чтобы
+ * панель открыла её, а не сказала «нет среди нового» (аудит 03.12.2026). Решённая — не нужна.
+ */
+export function useInboxGroupById(model: ModelCode, id: string | undefined, enabled: boolean) {
+  const api = useApi()
+  return useQuery({
+    queryKey: [...queryKeys.inboxGroup(model, id ?? ''), 'by-id'],
+    queryFn: ({ signal }) => api.inbox.get({ params: { model, group: id as string }, signal }),
+    enabled: enabled && id !== undefined,
+    retry: false,
+    select: (group) =>
+      group.state.kind === 'accepted' || group.state.kind === 'rejected' ? null : group,
+  })
+}
+
+/**
  * Группа целиком для панели решения: в списке у большой группы только первые файлы
  * (`files` короче `file_count`). Состояние и поля — из списка (он свежее, его опрашивают),
  * файлы — из группы; перечитывается, когда меняется версия группы или стадия подготовки.

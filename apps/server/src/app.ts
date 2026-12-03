@@ -15,7 +15,12 @@ import {
 } from 'fastify-type-provider-zod'
 import type { Logger } from 'pino'
 import type { z } from 'zod'
-import { type Authenticate, type Authorize, requestIdGenerator } from './context'
+import {
+  type Authenticate,
+  type Authorize,
+  type RequestContext,
+  requestIdGenerator,
+} from './context'
 import { ApiProblem, toErrorReply } from './errors'
 import type { HandlerRegistry } from './handlers'
 import { type HealthCheck, mountsCheck, registerHealth, volumesCheck } from './health'
@@ -39,6 +44,8 @@ export interface AppDeps {
   /** Rights on the route and the model of the path; without it every call is let through. */
   authorize?: Authorize
   recordFailure?: RecordFailure
+  /** Hub said the caller's grant is over: the session over it ends (routes.ts). */
+  onGrantOver?: (ctx: RequestContext) => Promise<void>
   logger?: Logger
   /** Stream files from `web` instead of `X-Accel-Redirect` (development without nginx). */
   filesDirect?: boolean
@@ -122,6 +129,7 @@ export function buildApp(deps: AppDeps = {}) {
       authenticate: deps.authenticate,
       authorize: deps.authorize,
       recordFailure: deps.recordFailure,
+      ...(deps.onGrantOver ? { onGrantOver: deps.onGrantOver } : {}),
       filesDirect: deps.filesDirect === true,
     })
     api.get('/api/v1/openapi.json', { schema: { hide: true } }, async () => app.swagger())

@@ -54,7 +54,7 @@ export function settingsTabsFor(role: Role, aiConnected: boolean): readonly Sett
   return VISIBLE_TABS[role].filter((tab) => tab !== 'ai' || aiConnected)
 }
 
-/** Куда ведёт «Настройки» без раздела. */
+/** Куда ведёт «Настройки» без раздела: первый открытый роли — «Только кастомы» и «Только чтение» видят профиль. */
 export function defaultSettingsTab(role: Role): SettingsTab {
-  return role === 'reader' ? 'profile' : 'models'
+  return canOpenSettingsTab(role, 'models') ? 'models' : 'profile'
 }

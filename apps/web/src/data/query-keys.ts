@@ -63,3 +63,15 @@ export const queryKeys = {
   promoHandoffs: (model: ModelCode) => ['model', model, 'promo-handoffs'] as const,
   operation: (model: ModelCode, id: string) => ['model', model, 'operation', id] as const,
 }
+
+/**
+ * Прошлая выдача на время перечитывания — только той же модели (ключи `['model', <код>, …]`): при смене
+ * модели чужие посты и цифры не показываются под её именем (аудит 03.12.2026).
+ */
+export function sameModelPrevious<T>(
+  previous: T | undefined,
+  query: { queryKey: readonly unknown[] } | undefined,
+  model: ModelCode,
+): T | undefined {
+  return query?.queryKey[1] === model ? previous : undefined
+}

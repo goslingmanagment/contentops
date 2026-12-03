@@ -555,6 +555,37 @@ describe('одна публикация — одно размещение', () =
     expect(evidence.some((e) => e.payload.post_ref === 'p-pub')).toBe(false)
     expect(evidence.some((e) => e.payload.plan_row_id === row?.id)).toBe(false)
   })
+
+  it('строка, чья публикация Hub не вышла, снова ищет свой пост (аудит 03.12.2026, W1-4)', async () => {
+    const [row] = await putRows(server, diana.session, [
+      { item_id: 'FYP-0802', surface: 'fyp', date: YESTERDAY, time: '15:00' },
+    ])
+    await withActorTx(
+      db,
+      { actor: SYSTEM_ACTOR('test'), action: 'test', requestId: randomUUID() },
+      (tx) =>
+        tx.execute(sql`UPDATE posting_plan_rows
+                          SET hub_publication_id = 9002, hub_kind = 'fyp_post',
+                              hub_status = 'not_published', hub_version = 1,
+                              hub_updated_at = now(), hub_prepared_at = now()
+                        WHERE id = ${row?.id}::uuid`),
+    )
+    hub.setNow(new Date())
+    hub.put('posts', 'page-a', [hubPost('p-by-hand', at('15:07'))])
+    hub.put(
+      'post_attachments',
+      'page-a',
+      hubFiles('p-by-hand', at('15:07'), [{ media: 'm-by-hand', durationMs: 12_000 }]),
+    )
+    await poll(lora1)
+    const evidence = await evidenceOf(
+      db,
+      (await placementsOf(db, lora1)).map((p) => p.id),
+    )
+    expect(
+      evidence.some((e) => e.payload.post_ref === 'p-by-hand' && e.payload.plan_row_id === row?.id),
+    ).toBe(true)
+  })
 })
 
 describe('совпало k из n, пост увиденный снова, показатели', () => {

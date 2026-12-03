@@ -1,7 +1,7 @@
 import type { ModelCode, PublicationWindow } from '@contentops/contracts'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useApi } from './api-session'
-import { queryKeys } from './query-keys'
+import { queryKeys, sameModelPrevious } from './query-keys'
 
 /**
  * «Публикации» (план продуктов §2.4, пакет C2): публикации Hub, прочитанные от имени вошедшего человека. Hub сам
@@ -31,7 +31,7 @@ export function usePublicationsFeed(model: ModelCode, search: PublicationsQuery)
         signal,
       }),
     refetchInterval: MINUTE,
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) => sameModelPrevious(previous, query, model),
   })
 }
 

@@ -19,11 +19,30 @@ const FormSchema = z
   })
 type FormValues = z.infer<typeof FormSchema>
 
-/** Секрет ссылки — в её `#`: в адрес и журналы сервера он не попадает; после чтения стирается из строки. */
-function takeToken(): string {
-  const token = decodeURIComponent(window.location.hash.replace(/^#/, ''))
-  if (token) window.history.replaceState(null, '', window.location.pathname)
-  return token
+const KEPT = 'contentops.join'
+
+/**
+ * Секрет ссылки — в её `#`: в адрес и журналы сервера он не попадает. Чтение без побочных действий
+ * (аудит 03.12.2026, W1-8): строку адреса чистит эффект, а секрет живёт во вкладке до успешного входа —
+ * перезагрузка и двойной вызов в разработке его не теряют.
+ */
+function readToken(): string {
+  const fromLink = decodeURIComponent(window.location.hash.replace(/^#/, ''))
+  if (fromLink) return fromLink
+  try {
+    return window.sessionStorage.getItem(KEPT) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function keepToken(token: string | null): void {
+  try {
+    if (token) window.sessionStorage.setItem(KEPT, token)
+    else window.sessionStorage.removeItem(KEPT)
+  } catch {
+    // Хранилище закрыто (приватный режим): секрет живёт до перезагрузки.
+  }
 }
 
 /**
@@ -34,12 +53,20 @@ export function JoinScreen() {
   const router = useRouter()
   const passwordId = useId()
   const againId = useId()
-  const [token] = useState(takeToken)
+  const [token] = useState(readToken)
+  useEffect(() => {
+    if (!token) return
+    keepToken(token)
+    if (window.location.hash) window.history.replaceState(null, '', window.location.pathname)
+  }, [token])
   const form = useForm<FormValues>({
     resolver: zodResolver(FormSchema),
     defaultValues: { password: '', again: '' },
   })
-  const join = useJoin(() => void router.navigate({ href: '/', replace: true }))
+  const join = useJoin(() => {
+    keepToken(null)
+    void router.navigate({ href: '/', replace: true })
+  })
   const { errors } = form.formState
   const { setFocus } = form
   useEffect(() => {

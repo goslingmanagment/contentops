@@ -1,9 +1,11 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { PlanRowSchema } from '@contentops/contracts/domain/plan'
 import {
   PublicationCardSchema,
   PublicationsFeedSchema,
 } from '@contentops/contracts/domain/publications-screen'
 import { StatsMediaCardSchema, StatsScreenSchema } from '@contentops/contracts/domain/stats-screen'
+import { SYSTEM_ACTOR, withActorTx } from '@contentops/db'
 import {
   type HubCheck,
   HubError,
@@ -17,10 +19,12 @@ import {
   type PersonDoor,
   type PublicationListQuery,
 } from '@contentops/hub'
+import { sql } from 'drizzle-orm'
 import type { LightMyRequestResponse } from 'fastify'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { setHubPage } from './hub/testing'
-import { call, OWNER, signIn, type TestServer, testServer } from './testing/server'
+import { createCatalogItems } from './testing/catalog-factory'
+import { call, newKey, OWNER, signIn, type TestServer, testServer } from './testing/server'
 
 /**
  * «Публикации» AS THE SIGNED-IN PERSON (products plan §2.4, package C2): ContentOps reads Hub's publications only
@@ -331,8 +335,16 @@ class FakeHub implements HubSignin, PersonDoor {
       },
     ]
   }
-  publicationReplace(): never {
-    throw new Error('not this test')
+  /** «Заменить»: Hub drafts the post again, as the person's own. */
+  async publicationReplace(grant: string, id: number) {
+    const user = this.who(grant)
+    this.actions.push(`${user.username} replace ${id}`)
+    const list = this.publicationsOf.get(user.username) ?? []
+    const found = list.find((one) => one.id === id)
+    if (!found) throw new HubError('refused', 'HTTP 404', { endpoint: 'person', status: 404 })
+    const draft = publication(id + 1000, found.pageLabel ?? '')
+    list.push(draft)
+    return draft
   }
   /** The answers «Проверить» sent, as Hub's door got them. */
   readonly resolved: Array<{ id: number; answer: unknown }> = []
@@ -625,6 +637,167 @@ describe('«Публикации» as the signed-in person', () => {
       as: kira,
     })
     expect(over.statusCode).toBe(401)
+    // The session over that grant ends at once, its cookie with it (audit 03.12.2026, W1-8): «войдите снова»
+    // never loops over a cookie that still opens ContentOps.
+    expect(cookieOf(over, 'co_session')).toBe('')
+    const { rows } = await server.db.execute<{ n: number }>(sql`
+      SELECT count(*)::int AS n FROM action_log
+       WHERE action = 'auth.hubSessionEnded' AND after->>'Причина' = 'Hub: вход закончился'`)
+    expect(rows[0]?.n).toBe(1)
+    const again = await call(server.app, { method: 'GET', url: '/api/v1/admin/me', as: kira })
+    expect(again.statusCode).toBe(401)
+  })
+})
+
+describe('a draft of a plan row, acted on in «Публикации» (audit 03.12.2026, W1-4)', () => {
+  beforeAll(async () => {
+    await createCatalogItems(server.db, 'lora', [
+      {
+        type: 'ppv',
+        number: 573,
+        title: 'Вечеринка',
+        ppvKind: 'bundle',
+        secondPerson: false,
+        files: [{ role: 'master', durationS: 60 }],
+      },
+    ])
+  })
+
+  /** A row of lora-1's plan holding Hub's draft `id`, as «Подготовить» leaves it. */
+  async function rowOfDraft(as: string, id: number, status = 'draft') {
+    const created = await call(server.app, {
+      method: 'POST',
+      url: '/api/v1/lora/plan/rows',
+      as,
+      key: newKey(),
+      body: {
+        rows: [
+          {
+            item_id: 'PPV-573',
+            account: 'lora-1',
+            surface: 'wall',
+            date: '2026-12-20',
+            time: '20:00',
+            fyp_version: null,
+            assignee: null,
+            note: null,
+            requires_new_upload: false,
+            awaiting_montage: null,
+            marked: null,
+          },
+        ],
+      },
+    })
+    expect(created.statusCode, created.body).toBe(201)
+    const row = PlanRowSchema.parse(created.json().rows[0])
+    await withActorTx(
+      server.db,
+      { actor: SYSTEM_ACTOR('test'), action: 'test.prepare', requestId: randomUUID() },
+      (tx) =>
+        tx.execute(sql`
+          UPDATE posting_plan_rows SET hub_publication_id = ${id}, hub_kind = 'subscriber_post',
+                 hub_status = ${status}, hub_version = 1, hub_checks = '{}'::jsonb,
+                 hub_updated_at = now() - interval '1 day', hub_status_at = now() - interval '1 day',
+                 hub_content_hash = 'prepared', hub_prepared_at = now(),
+                 hub_prepared_version = row_version
+           WHERE id = ${row.id}::uuid`),
+    )
+    return row
+  }
+  const hubOf = async (rowId: string) => {
+    const { rows } = await server.db.execute<{
+      hub_publication_id: string
+      hub_status: string
+      hub_sent_by: string | null
+      hub_content_hash: string | null
+    }>(sql`
+      SELECT hub_publication_id::text, hub_status, hub_sent_by::text, hub_content_hash
+        FROM posting_plan_rows WHERE id = ${rowId}::uuid`)
+    return rows[0]
+  }
+
+  it('refuses a draft whose row changed since «Подготовить» without asking Hub; an approved one is the row’s at once, once per key', async () => {
+    hub.publicationsOf.set('kira', [publication(321, 'lora-1'), publication(322, 'lora-1')])
+    const owner = await signIn(server.app, OWNER.login, OWNER.password)
+    const standing = await rowOfDraft(owner, 321)
+    const changed = await rowOfDraft(owner, 322)
+    const patched = await call(server.app, {
+      method: 'PATCH',
+      url: `/api/v1/lora/plan/rows/${changed.id}`,
+      as: owner,
+      key: newKey(),
+      ifMatch: changed.version,
+      body: { note: 'другая подпись' },
+    })
+    expect(patched.statusCode, patched.body).toBe(200)
+    const kira = await throughHub({ id: 501, username: 'kira', role: 'content_manager' })
+    const approve = (id: number, key = newKey()) =>
+      call(server.app, {
+        method: 'POST',
+        url: `/api/v1/lora/publications/${id}:approve`,
+        as: kira,
+        key,
+        body: { version: 1 },
+      })
+    const asked = hub.actions.length
+    expect((await approve(322)).json()).toMatchObject({
+      outcome: 'refused',
+      words: 'Строку плана изменили после «Подготовить» — подготовьте заново',
+    })
+    expect(hub.actions.length).toBe(asked)
+
+    const key = newKey()
+    const first = await approve(321, key)
+    expect(first.json()).toMatchObject({ outcome: 'done', publication_id: 321 })
+    const row = await hubOf(standing.id)
+    expect(row).toMatchObject({ hub_publication_id: '321', hub_status: 'approved' })
+    expect(row?.hub_sent_by).not.toBeNull()
+    // The same key again: the answer as it was, and Hub is not asked twice.
+    expect((await approve(321, key)).json()).toEqual(first.json())
+    expect(hub.actions.filter((one) => one === 'kira approve 321')).toHaveLength(1)
+    const { rows: journal } = await server.db.execute<{ action: string; result: string }>(sql`
+      SELECT action, result FROM action_log
+       WHERE entry_kind = 'action' AND subject_kind = 'hub_publication'
+         AND subject_label IN ('№ 321 · lora-1', '№ 322 · lora-1') ORDER BY id`)
+    expect(journal).toEqual([
+      { action: 'publications.approve', result: 'denied' },
+      { action: 'publications.approve', result: 'ok' },
+    ])
+  })
+
+  it('«Отметить выбранные» leaves a row going through Hub to Hub', async () => {
+    const owner = await signIn(server.app, OWNER.login, OWNER.password)
+    const row = await rowOfDraft(owner, 341, 'scheduled')
+    const marked = await call(server.app, {
+      method: 'POST',
+      url: '/api/v1/lora/plan/rows:mark',
+      as: owner,
+      key: newKey(),
+      body: { row_ids: [row.id], kind: 'posted' },
+    })
+    expect(marked.statusCode, marked.body).toBe(200)
+    expect(marked.json().results).toEqual([{ id: row.id, ok: false, code: 'publication_refused' }])
+  })
+
+  it('«Заменить» moves the row to the new draft, marked as the person’s, not ContentOps’', async () => {
+    hub.publicationsOf.set('kira', [publication(331, 'lora-1', 'withdrawn')])
+    const owner = await signIn(server.app, OWNER.login, OWNER.password)
+    const row = await rowOfDraft(owner, 331, 'withdrawn')
+    const kira = await throughHub({ id: 501, username: 'kira', role: 'content_manager' })
+    const replaced = await call(server.app, {
+      method: 'POST',
+      url: '/api/v1/lora/publications/331:replace',
+      as: kira,
+      key: newKey(),
+      body: {},
+    })
+    expect(replaced.json()).toMatchObject({ outcome: 'done', publication_id: 1331 })
+    expect(await hubOf(row.id)).toMatchObject({
+      hub_publication_id: '1331',
+      hub_status: 'draft',
+      hub_sent_by: null,
+      hub_content_hash: null,
+    })
   })
 })
 

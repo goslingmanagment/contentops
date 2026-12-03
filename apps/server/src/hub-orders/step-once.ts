@@ -35,12 +35,41 @@ export async function stepOnce<P>(
   prepare: () => Promise<P>,
   store: (tx: Tx, order: HubCustomOrder, prepared: P) => Promise<HubOrder>,
 ): Promise<HubOrder> {
+  return onceThroughHub(db, ctx, actor, body, {
+    send,
+    after: prepare,
+    store,
+    lost: isOutcomeUnknown,
+    unknown: outcomeUnknown,
+  })
+}
+
+/**
+ * The pipeline itself, for any action a person does through Hub (a step of «Съёмка», an action of
+ * «Публикации»): `send` asks Hub, `after` reads what the answer needs once the action is done
+ * (outside any transaction), `store` writes it and the journal in one transaction; `lost` tells an
+ * answer that was lost (the key stays claimed) from a definite one (the key is freed), `unknown` is
+ * what a repeat of a claimed key with no answer hears.
+ */
+export async function onceThroughHub<R, P, A>(
+  db: Db,
+  ctx: RequestContext,
+  actor: Actor,
+  body: unknown,
+  steps: {
+    send: () => Promise<R>
+    after: (answer: R) => Promise<P>
+    store: (tx: Tx, answer: R, after: P) => Promise<A>
+    lost: (error: unknown) => boolean
+    unknown: () => ApiProblem
+  },
+): Promise<A> {
   const journal = { actor: journalActor(actor), action: ctx.route, requestId: ctx.requestId }
   const key = ctx.idempotencyKey
   if (!key) {
-    const order = await send()
-    const prepared = await prepare()
-    return withActorTx(db, journal, (tx) => store(tx, order, prepared))
+    const answer = await steps.send()
+    const read = await steps.after(answer)
+    return withActorTx(db, journal, (tx) => steps.store(tx, answer, read))
   }
   const digest = digestOf(ctx, body)
   const where = and(
@@ -70,29 +99,30 @@ export async function stepOnce<P>(
     if (!Buffer.from(found.digest).equals(digest)) {
       throw new ApiProblem('idempotency_conflict', 'Ключ повтора уже использован другим запросом')
     }
-    if (found.response) return { replay: (found.response as { body: HubOrder }).body }
+    if (found.response) return { replay: (found.response as { body: A }).body }
     // Claimed and never answered: in flight, or its answer was lost. Never sent again from here.
-    throw outcomeUnknown()
+    throw steps.unknown()
   })
   if (typeof claimed !== 'string') return claimed.replay
 
-  let order: HubCustomOrder
+  let answer: R
   try {
-    order = await send()
+    answer = await steps.send()
   } catch (error) {
     // A definite answer (a refusal, a check before the call): nothing was written, the key is free.
-    if (!isOutcomeUnknown(error)) await db.delete(keys).where(eq(keys.id, claimed))
+    if (!steps.lost(error)) await db.delete(keys).where(eq(keys.id, claimed))
     throw error
   }
-  // The step is in Hub now: what is read after it is read outside the transaction; a failure of that
-  // read leaves the answer to the last background read, never «not written».
-  const prepared = await prepare()
+  // The action is in Hub now: what is read after it is read outside the transaction; a failure of
+  // that read (or of the write) keeps the key claimed — the answer is left to the next read, never
+  // «not done».
+  const read = await steps.after(answer)
   return withActorTx(db, journal, async (tx) => {
-    const answer = await store(tx, order, prepared)
+    const stored = await steps.store(tx, answer, read)
     await tx
       .update(keys)
-      .set({ committedAt: sql`now()`, response: { body: answer } })
+      .set({ committedAt: sql`now()`, response: { body: stored } })
       .where(eq(keys.id, claimed))
-    return answer
+    return stored
   })
 }

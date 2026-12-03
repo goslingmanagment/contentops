@@ -57,6 +57,14 @@ function sectionPath(
     case 'journal':
     case 'search':
       return { path: section, keepsSearch: false }
+    // Разделы есть у каждой модели — тот же раздел без записи из адреса (заказа, поста, страницы); у роли
+    // «Только кастомы» Библиотеки нет, «Съёмка» и «Ждут вас» — её разделы (аудит 03.12.2026, W1-8).
+    case 'today':
+    case 'waiting':
+    case 'shooting':
+    case 'publications':
+    case 'stats':
+      return { path: section, keepsSearch: false }
     default:
       // Настройки страницы модели и всё неизвестное — Библиотека другой модели.
       return { path: 'library', keepsSearch: false }

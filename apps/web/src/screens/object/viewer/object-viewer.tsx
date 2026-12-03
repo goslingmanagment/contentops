@@ -13,6 +13,7 @@ import { type ObjectSearch, viewerKeyOf } from '../search'
 import {
   BUILDING_REFETCH_MS,
   isBuilding,
+  mainFile,
   masterVersionFile,
   type ViewerEntry,
   viewerEntries,
@@ -49,8 +50,8 @@ function OpenViewer({ detail, search, entries, index, entry }: OpenViewerProps) 
   const { canAct, setSearch, closeViewer, model } = useObjectPage()
   const actions = useObjectActions(useMemo(() => [detail.entry], [detail.entry]))
   const downloads = useMemo(() => objectDownloadOptions(detail, model.code), [detail, model.code])
-  const master = detail.files.find((file) => file.role === 'master')
-  const isMaster = entry.key === 'master'
+  const master = mainFile(detail)
+  const isMaster = master !== undefined && entry.key === master.key
   const versionCount = master?.versions.length ?? 0
   const version = isMaster ? (search.v ?? master?.current_version) : undefined
   const shown =

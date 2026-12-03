@@ -45,4 +45,14 @@ describe('смена модели', () => {
     expect(modelSwitchHref('/lora/search', {}, 'lily')).toBe('/lily/search')
     expect(modelSwitchHref('/lora/settings/pages/lora-1', {}, 'lily')).toBe('/lily/library')
   })
+
+  it('«Сегодня», «Ждут вас», «Съёмка», «Публикации», «Статистика» — тот же раздел без записи (W1-8)', () => {
+    expect(modelSwitchHref('/lora/shooting', { order: 'K-12' }, 'lily')).toBe('/lily/shooting')
+    expect(modelSwitchHref('/lora/waiting', {}, 'lily')).toBe('/lily/waiting')
+    expect(modelSwitchHref('/lora/today', {}, 'lily')).toBe('/lily/today')
+    expect(modelSwitchHref('/lora/publications', { post: '311', page: 'lora-1' }, 'lily')).toBe(
+      '/lily/publications',
+    )
+    expect(modelSwitchHref('/lora/stats', {}, 'lily')).toBe('/lily/stats')
+  })
 })

@@ -93,6 +93,8 @@ export function TodayScreen() {
           >
             {day.isPending ? (
               <Quiet>Загружаем план…</Quiet>
+            ) : day.isError ? (
+              <Quiet>План не загрузился — обновите страницу</Quiet>
             ) : byAccount.length === 0 ? (
               <Quiet>На сегодня в плане ничего</Quiet>
             ) : (
@@ -120,7 +122,13 @@ export function TodayScreen() {
           >
             {waiting.own.length + waiting.matters.length === 0 ? (
               <Quiet>
-                {waiting.hub.data?.hub === 'unreachable' ? 'Hub не ответил' : 'Ничего не ждёт'}
+                {waiting.hub.isPending
+                  ? 'Загружаем…'
+                  : waiting.hub.isError
+                    ? '«Ждут вас» не загрузились — обновите страницу'
+                    : waiting.hub.data?.hub === 'unreachable'
+                      ? 'Hub не ответил'
+                      : 'Ничего не ждёт'}
               </Quiet>
             ) : (
               <WaitingLines model={model.code} waiting={waiting} limit={3} />
@@ -134,6 +142,8 @@ export function TodayScreen() {
           >
             {week.isPending ? (
               <Quiet>Загружаем неделю…</Quiet>
+            ) : week.isError || following.isError ? (
+              <Quiet>Неделя не загрузилась — обновите страницу</Quiet>
             ) : gaps.length === 0 ? (
               <Quiet>По нормам всё заполнено</Quiet>
             ) : (
@@ -160,6 +170,8 @@ export function TodayScreen() {
             >
               {inbox.isPending ? (
                 <Quiet>Загружаем…</Quiet>
+              ) : inbox.isError ? (
+                <Quiet>«Приехало» не загрузилось — обновите страницу</Quiet>
               ) : groups.length === 0 ? (
                 <Quiet>Всё разобрано</Quiet>
               ) : (
@@ -190,6 +202,8 @@ export function TodayScreen() {
           >
             {orders.isPending ? (
               <Quiet>Загружаем съёмку…</Quiet>
+            ) : orders.isError ? (
+              <Quiet>Съёмка не загрузилась — обновите страницу</Quiet>
             ) : shooting.length === 0 ? (
               <Quiet>
                 {orders.data?.configured === false ? 'Hub не подключён' : 'Кастомов в съёмке нет'}

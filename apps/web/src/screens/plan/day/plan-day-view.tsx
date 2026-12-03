@@ -84,9 +84,9 @@ export function PlanDayView({ date }: { date: LocalDate }) {
     void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true })
   const outsidePlan = access.canAct
     ? (account?: string) =>
+        // Вне плана выкладывают что угодно — стену, фуп, сториз: тип выбирают в окне, а не сториз заранее.
         openPlanDialog([], {
           accounts: account ? [account] : undefined,
-          surface: 'story',
           date,
           outside: true,
         })

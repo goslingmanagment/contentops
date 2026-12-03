@@ -6,7 +6,12 @@ import { createAuthorize } from './access'
 import { type AppDeps, buildApp } from './app'
 import { createAuthenticate } from './auth/authenticate'
 import type { HubAgentKeyService } from './auth/hub-agent-keys'
-import { createHubSigninService, type HubSigninSetup, registerHubSignin } from './auth/hub-signin'
+import {
+  createHubSigninService,
+  endOverGrant,
+  type HubSigninSetup,
+  registerHubSignin,
+} from './auth/hub-signin'
 import { createCommands, createFailureRecorder } from './commands'
 import { createHandlers } from './handlers/index'
 import type { HubOrdersClientFactory } from './hub-orders/work'
@@ -81,6 +86,7 @@ export function buildServer(options: ServerOptions) {
     },
     authorize,
     recordFailure: createFailureRecorder(db),
+    onGrantOver: (ctx) => endOverGrant(db, ctx, services.secureCookies),
     checks: { db: () => db.execute(sql`SELECT 1`) },
     ...(options.logger ? { logger: options.logger } : {}),
     ...(options.trustedProxy ? { trustedProxy: options.trustedProxy } : {}),

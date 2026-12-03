@@ -31,6 +31,22 @@ export class ApiProblem extends Error {
   }
 }
 
+/**
+ * Hub says the person's grant is over (a 401 of the person's door, «не активен» of «Ждут вас»): «войдите снова»,
+ * and the session over that grant ends here at once (audit 03.12.2026, W1-8).
+ */
+export function grantOver(): ApiProblem {
+  return new ApiProblem('unauthenticated', 'Вход закончился: войдите снова', { grant: 'over' })
+}
+
+export function isGrantOver(error: unknown): boolean {
+  return (
+    error instanceof ApiProblem &&
+    error.code === 'unauthenticated' &&
+    error.details?.grant === 'over'
+  )
+}
+
 export interface ErrorReply {
   status: number
   body: ApiErrorBody

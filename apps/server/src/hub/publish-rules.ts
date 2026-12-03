@@ -90,8 +90,16 @@ export function agentSendRefusal(row: AgentSendRow): AgentSendReason | null {
   // Edited in Hub after «Подготовить»: not the draft ContentOps prepared from this version.
   if (row.hub_checks?.edited === true) return 'changed'
   const checks = row.hub_checks
-  if (!checks || checks.blocked || checks.findings.length > 0) return 'hub_findings'
+  if (!checks || checks.blocked || !findingsClear(checks.findings)) return 'hub_findings'
   return null
+}
+
+/**
+ * Hub found nothing an agent must leave to a person: no blocking finding and no warning. A
+ * finding of severity `info` (`posted_before`: the file went out before, long ago) only tells.
+ */
+export function findingsClear(findings: readonly { severity: string }[]): boolean {
+  return findings.every((finding) => finding.severity === 'info')
 }
 
 /**
@@ -250,15 +258,23 @@ export const FINAL_STATUSES = [
   'cancelled',
 ] as const
 
+/**
+ * A publication that ended without going out (or was taken off after it): the row it was made
+ * from is posted some other way — by hand, or by a new draft — and the matching sees it again.
+ */
+export const NOT_OUT_STATUSES = [
+  'cancelled',
+  'not_published',
+  'rejected',
+  'missed',
+  'withdrawn',
+] as const
+
 /** A new draft may replace these (a draft, or one that ended without going out). */
 export function replaceable(status: string | null): boolean {
   return (
     status === null ||
     status === 'draft' ||
-    status === 'cancelled' ||
-    status === 'not_published' ||
-    status === 'rejected' ||
-    status === 'missed' ||
-    status === 'withdrawn'
+    (NOT_OUT_STATUSES as readonly string[]).includes(status)
   )
 }

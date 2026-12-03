@@ -7,7 +7,7 @@ import { isTypingTarget } from '@contentops/ui/lib/platform'
 import { useNavigate } from '@tanstack/react-router'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useClock } from '@/data/api-session'
-import { useInboxList, useWholeInboxGroup } from '@/data/inbox'
+import { useInboxGroupById, useInboxList, useWholeInboxGroup } from '@/data/inbox'
 import { usePromoChannels } from '@/data/promo'
 import { useHistoryScroll } from '@/lib/use-history-state'
 import { FieldLayout } from '@/shell/field/field-layout'
@@ -58,6 +58,11 @@ export function IntakeView({ viewParam, onViewParamChange, initialGroupId }: Int
   const navigate = useNavigate()
   const now = useClock().now()
   const list = useInboxList(model.code, 'active')
+  // Группа из адреса может лежать дальше загруженных страниц: её берут по ID (аудит 03.12.2026).
+  const listed = list.data?.items.some((group) => group.id === initialGroupId) ?? false
+  const askById = list.data !== undefined && !listed && list.hasNextPage === true
+  const byId = useInboxGroupById(model.code, initialGroupId, askById)
+  const extra = askById ? (byId.data ?? null) : null
   const channels = usePromoChannels(model.code).data
   const { view: rememberedView, remember } = useRememberedView('inbox', viewParam)
   const view: InboxView = rememberedView === 'list' ? 'list' : 'large'
@@ -67,9 +72,11 @@ export function IntakeView({ viewParam, onViewParamChange, initialGroupId }: Int
   // Пока загружены не все страницы, у заголовка разделов — число сервера (SPEC §11.2).
   const totals = list.hasNextPage ? (list.data?.sections ?? null) : null
   const sections = useMemo(() => {
-    const items = list.data?.items ?? []
+    const loaded = list.data?.items ?? []
+    const items =
+      extra && !loaded.some((group) => group.id === extra.id) ? [...loaded, extra] : loaded
     return buildSections(items, pinSections(pins.current, items), totals)
-  }, [list.data, totals])
+  }, [list.data, totals, extra])
   const groups = useMemo(() => flatten(sections), [sections])
   const fallbackKey =
     (initialGroupId && groups.some((group) => group.id === initialGroupId)
@@ -82,7 +89,7 @@ export function IntakeView({ viewParam, onViewParamChange, initialGroupId }: Int
   // Группы из адреса нет среди нового: панель говорит об этом одной строкой и ничего не
   // выбирает сама. Решается один раз, по первым данным: принятая потом группа уходит
   // из списка обычным путём.
-  const hasData = list.data !== undefined
+  const hasData = list.data !== undefined && (!askById || byId.isFetched)
   const [groupGone, setGroupGone] = useState<boolean | null>(null)
   if (groupGone === null && hasData) {
     setGroupGone(

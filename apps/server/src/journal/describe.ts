@@ -490,6 +490,46 @@ const WORDING: Record<string, Wording> = {
     noun: 'отзыв утверждения недели',
     tail: (after) => rowsCount(after.get('Строк')),
   },
+  // «Публикации» (audit 03.12.2026, W1-4): `{subject}` is «№ 123 · lora-1» (a post) or the page.
+  'publications.approve': { verb: 'утвердил', rest: 'пост {subject}', noun: 'утверждение поста' },
+  'publications.approveMany': {
+    verb: 'утвердил',
+    rest: 'посты {subject}',
+    noun: 'утверждение постов',
+  },
+  'publications.cancel': { verb: 'отменил', rest: 'пост {subject}', noun: 'отмена поста' },
+  'publications.withdraw': {
+    verb: 'убрал',
+    rest: 'из расписания пост {subject}',
+    noun: 'снятие поста',
+  },
+  'publications.replace': { verb: 'заменил', rest: 'пост {subject}', noun: 'замена поста' },
+  'publications.resolve': { verb: 'ответил', rest: 'о посте {subject}', noun: 'ответ о посте' },
+  'publications.deletePost': {
+    verb: 'удалил',
+    rest: 'со стены пост {subject}',
+    noun: 'удаление поста',
+  },
+  'publications.refreshPage': {
+    verb: 'обновил',
+    rest: 'расписание страницы {subject}',
+    noun: 'обновление расписания',
+  },
+  'publications.withdrawPage': {
+    verb: 'убрал',
+    rest: 'из расписания посты страницы {subject}',
+    noun: 'снятие постов',
+  },
+  'publications.pageSettings': {
+    verb: 'изменил',
+    rest: 'настройки страницы {subject}',
+    noun: 'настройки страницы',
+  },
+  'publications.setSwitches': {
+    verb: 'переключил',
+    rest: '{subject}',
+    noun: 'выключатели публикации',
+  },
   // Сверка: `check.decide` keeps the decision in words — «Сверка: «Это оно»».
   'check.decide': { verb: 'решил', rest: '{subject}', noun: 'решение сверки' },
   'check.confirmPair': { verb: 'подтвердил', rest: 'пару в сверке', noun: '«Это оно»' },
@@ -525,7 +565,7 @@ export function reasonOf(action: string): string {
 const AREA_PREFIXES: readonly [JournalArea, readonly string[]][] = [
   ['inbox', ['inbox.', 'legacy.', 'draft.', 'upload.', 'source.']],
   ['catalog', ['objects.', 'objectFiles.', 'objectBatch.', 'markup.']],
-  ['plan', ['plan.']],
+  ['plan', ['plan.', 'publications.']],
   ['check', ['check.', 'hub.']],
   ['orders', ['orders.', 'hubOrders.', 'shootingTasks.']],
   ['promo', ['promo.']],

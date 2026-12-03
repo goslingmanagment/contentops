@@ -56,7 +56,16 @@ export function HubOrderPanel({ code, width, onClose, ...rest }: HubOrderPanelPr
   const model = useCurrentModel()
   const query = useHubOrder(model.code, code)
   if (query.data) {
-    return <LoadedPanel order={query.data} width={width} onClose={onClose} {...rest} />
+    // Другой заказ — своя карточка: введённое к прошлому заказу не остаётся в полях.
+    return (
+      <LoadedPanel
+        key={query.data.code}
+        order={query.data}
+        width={width}
+        onClose={onClose}
+        {...rest}
+      />
+    )
   }
   if (isApiError(query.error) && query.error.status === 404) {
     return (
