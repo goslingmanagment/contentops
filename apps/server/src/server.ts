@@ -9,6 +9,7 @@ import type { HubAgentKeyService } from './auth/hub-agent-keys'
 import { createHubSigninService, type HubSigninSetup, registerHubSignin } from './auth/hub-signin'
 import { createCommands, createFailureRecorder } from './commands'
 import { createHandlers } from './handlers/index'
+import type { HubOrdersClientFactory } from './hub-orders/work'
 import { envSourceFactory } from './intake/source-client'
 import { registerSourceThumbs } from './intake/source-thumbs'
 import { registerTus } from './intake/tus'
@@ -41,6 +42,8 @@ export interface ServerOptions {
   hubAgentKeys?: HubAgentKeyService
   /** Hub's person's door, for «Съёмка» as the signed-in person (package C3). */
   personDoor?: PersonDoor | null
+  /** ContentOps' agent key in Hub: a `K-<n>` recorded after the last read is asked by its code. */
+  hubOrdersClient?: HubOrdersClientFactory
 }
 
 /** The `web` role: the table routes on the database, sessions, rights and the journal. */
@@ -52,6 +55,7 @@ export function buildServer(options: ServerOptions) {
     command: createCommands(db),
     hubSignin,
     ...(options.personDoor ? { personDoor: options.personDoor } : {}),
+    ...(options.hubOrdersClient ? { hubOrdersClient: options.hubOrdersClient } : {}),
     hubModelMap: options.hubSignin?.modelMap ?? {},
     secureCookies: options.publicUrl.startsWith('https:'),
     secrets: options.secrets,

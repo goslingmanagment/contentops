@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { InboxGroupSchema, needsOwnAccept } from '@contentops/contracts/domain/inbox'
 import { SYSTEM_ACTOR, withActorTx } from '@contentops/db'
+import { type HubClient, parseHubOrderList } from '@contentops/hub'
 import { recordingRetry } from '@contentops/sources/testing'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -16,6 +17,7 @@ import { call, newKey, signIn } from '../testing/server'
 import { acceptGroup } from './accept'
 import { draftZipExport } from './draft-files'
 import { fetchHandler } from './fetch'
+import { suggestOrders } from './order-suggest'
 import { scanHandler } from './scan'
 import { sweepStaging } from './staging'
 import { drain, type IntakeHarness, intakeHarness, LORA_ROOT, runWork, setSwitch } from './testing'
@@ -29,6 +31,19 @@ import { drain, type IntakeHarness, intakeHarness, LORA_ROOT, runWork, setSwitch
 
 let h: IntakeHarness
 let store: BlobStore
+/** Orders recorded in Hub after its last read: what the agent key finds by code. */
+const fresh = new Map<string, unknown>()
+const freshHub = {
+  customOrders: async (query: { code?: string }) =>
+    parseHubOrderList(
+      JSON.parse(
+        JSON.stringify({
+          orders: query.code && fresh.has(query.code) ? [fresh.get(query.code)] : [],
+          serverNow: new Date().toISOString(),
+        }),
+      ),
+    ),
+} as unknown as HubClient
 let app: ReturnType<typeof buildServer>
 let owner: string
 let ownerActor: Actor
@@ -44,6 +59,7 @@ beforeAll(async () => {
     sourceEnv: {},
     logger: createLogger({ level: 'silent' }),
     storage: store.roots,
+    hubOrdersClient: () => freshHub,
   })
   await app.ready()
   owner = await signIn(app, 'owner', 'owner-password')
@@ -125,6 +141,12 @@ async function groupOfPath(path: string) {
   const row = rows[0]
   if (!row) throw new Error(`no draft for ${path}`)
   return row
+}
+
+async function closed(groupId: string) {
+  const { rows } = await h.db.execute<{ closed: boolean }>(sql`
+    SELECT closed_at IS NOT NULL AS closed FROM inbox_groups WHERE id = ${groupId}::uuid`)
+  return rows[0]?.closed
 }
 
 async function counter(type: string) {
@@ -274,6 +296,42 @@ describe('a file gone before its fetch', () => {
     const { rows } = await h.db.execute<{ blocked: string | null }>(sql`
       SELECT blocked_reason AS blocked FROM inbox_drafts WHERE path = ${`disk:${path}`}`)
     expect(rows[0]?.blocked).toBe('source_unavailable')
+  })
+
+  it('a file seen again is fetched again: the block lifts and its bytes come', async () => {
+    const path = `${LORA_ROOT}/6. Life/Вернулся/01.jpg`
+    const away = '/Временно/01.jpg'
+    const yandexScan = () =>
+      runWork(h.db, {
+        modelId: h.modelId,
+        kind: 'scan',
+        scope: h.sources.yandex.id,
+        dataset: 'full',
+        handlers: { scan: scanHandler(h.factory) },
+      })
+    await setSwitch(h.db, 'ydisk.scan', h.modelId, true)
+    h.yandex.tree.addFile(path, 3400)
+    await yandexScan()
+    // Moved away between the listing and the fetch: the source answers 404.
+    h.yandex.tree.move(path, away)
+    const [gone] = await fetchAll()
+    expect(String(gone?.report?.changed ?? gone?.report?.vanished)).toMatch(/gone|true/)
+    // Back where it was, the same bytes: the same revision and its draft.
+    h.yandex.tree.move(away, path)
+    await yandexScan()
+    const state = async () => {
+      const { rows } = await h.db.execute<{ blocked: string | null; fetched: boolean }>(sql`
+        SELECT blocked_reason AS blocked, source_sha256 IS NOT NULL AS fetched
+          FROM inbox_drafts WHERE path = ${`disk:${path}`}`)
+      return rows[0]
+    }
+    expect(await state()).toEqual({ blocked: null, fetched: false })
+    const [again] = await fetchAll()
+    expect(again?.state).toBe('succeeded')
+    expect(await state()).toEqual({ blocked: null, fetched: true })
+    // A scan after the bytes came queues nothing more.
+    await yandexScan()
+    expect(await fetchAll()).toEqual([])
   })
 })
 
@@ -603,6 +661,8 @@ describe('accept (schema §5, §9.3)', () => {
     })
     expect(rejected.statusCode).toBe(200)
     expect(rejected.json().state).toMatchObject({ kind: 'rejected', reason: 'не то' })
+    // Nothing is left to decide: the group is closed, not a «zombie» open with no file.
+    expect(await closed(group_id)).toBe(true)
     const { rows } = await h.db.execute<{ state: string; key: string }>(sql`
       SELECT b.state, b.storage_key AS key FROM inbox_drafts d JOIN blobs b ON b.sha256 = d.master_sha256
        WHERE d.id = ${draft_id}::uuid`)
@@ -616,6 +676,7 @@ describe('accept (schema §5, §9.3)', () => {
     })
     expect(reopened.statusCode).toBe(200)
     expect(reopened.json().state).toMatchObject({ kind: 'ready', note: { kind: 'new' } })
+    expect(await closed(group_id)).toBe(false)
   })
 })
 
@@ -630,6 +691,9 @@ describe('duplicates (SPEC §6.2)', () => {
              EXISTS (SELECT 1 FROM aliases a WHERE a.value_raw = d.path AND a.kind = 'legacy_path') AS alias
         FROM inbox_drafts d WHERE d.path = ${`${LORA_ROOT}/6. Life/Копия/01 copy.jpg`}`)
     expect(rows[0]).toEqual({ state: 'resolved', outcome: 'alias', alias: true })
+    // Its only file decided by itself: the group is closed.
+    const copy = await groupOfPath(`${LORA_ROOT}/6. Life/Копия/01 copy.jpg`)
+    expect(await closed(copy.group_id)).toBe(true)
     const done = await call(app, {
       method: 'GET',
       url: '/api/v1/lora/inbox?state=accepted',
@@ -841,31 +905,82 @@ describe('a promo pack (SPEC §7.1, DESIGN §4.8)', () => {
 })
 
 describe('which order a new custom is (SPEC §8.2, DESIGN §6.1, §6.6)', () => {
-  let cards = 0
-  const newOrder = async (fields: Record<string, unknown>) => {
-    const response = await call(app, {
-      method: 'POST',
-      url: '/api/v1/lora/orders',
-      as: owner,
-      key: newKey(),
-      body: {
-        message_url: `https://t.me/c/2627984998/7/${7000 + ++cards}`,
-        card_author: 'Чаттер',
-        card_at: '2026-10-28T10:00:00Z',
-        buyer: null,
-        account: null,
-        brief: 'Танец у окна',
-        duration_raw: '6 минут',
-        wants_video: true,
-        wants_photos: 0,
-        deadline: null,
-        fan_name: 'unknown',
-        card_text: null,
-        ...fields,
-      },
-    })
-    if (response.statusCode !== 201) throw new Error(`order: ${response.body}`)
-    return response.json() as { id: string; title: string }
+  let codes = 9100
+  const hubOrders: Record<string, unknown>[] = []
+  /** The last read of Hub's orders, and the rule after it, as the work `hub_orders` runs them. */
+  const readHub = async (orders: readonly Record<string, unknown>[]) => {
+    await h.db.execute(sql`
+      INSERT INTO hub_order_reads (model_id, read_at, orders)
+      VALUES (${h.modelId}::uuid, now(), ${JSON.stringify(orders)}::jsonb)
+      ON CONFLICT (model_id) DO UPDATE SET orders = EXCLUDED.orders, read_at = now()`)
+    await withActorTx(
+      h.db,
+      { actor: SYSTEM_ACTOR('worker'), action: 'work.succeeded', requestId: randomUUID() },
+      (tx) => suggestOrders(tx, h.modelId),
+    )
+  }
+  /** A hub order at the model (package N): the rule proposes only the hub's orders. */
+  const hubOrderOf = (
+    code: string,
+    fields: {
+      brief: string
+      duration?: string
+      wantsPhotos?: number
+      line?: { excerpt: string; ref: string; at: string }
+    },
+  ) => ({
+    id: Number(code.slice(2)),
+    code,
+    pageLabel: null,
+    platform: null,
+    model: null,
+    fan: null,
+    buyer: null,
+    card: {
+      task: fields.brief,
+      duration: fields.duration ?? '6 минут',
+      wantsVideo: true,
+      wantsPhotos: fields.wantsPhotos ?? 0,
+    },
+    what: fields.brief,
+    deadlineOn: null,
+    state: 'at_model',
+    stateAt: '2026-10-28T10:00:00.000Z',
+    stateNote: null,
+    stateRef: null,
+    telegramRefs: [`tg:7000000001/7/${code.slice(2)}`],
+    contentopsRef: null,
+    overdueDays: null,
+    partsDone: [],
+    openRevisions: 0,
+    version: 1,
+    createdAt: '2026-10-28T10:00:00.000Z',
+    updatedAt: '2026-10-28T10:00:00.000Z',
+    cardText: `📦 Описание заказа · ${code}`,
+    sourceText: null,
+    messages: fields.line
+      ? [
+          {
+            telegramRef: fields.line.ref,
+            eventRef: null,
+            ordinal: 0,
+            kind: 'delivery',
+            part: 'video',
+            complete: null,
+            at: fields.line.at,
+            author: 'Модель',
+            excerpt: fields.line.excerpt,
+            doneAt: null,
+            retractedAt: null,
+          },
+        ]
+      : [],
+  })
+  const newOrder = async (fields: Parameters<typeof hubOrderOf>[1]) => {
+    const code = `K-${++codes}`
+    hubOrders.push(hubOrderOf(code, fields))
+    await readHub(hubOrders)
+    return { id: code }
   }
   const groupView = async (group: string) =>
     (
@@ -877,69 +992,93 @@ describe('which order a new custom is (SPEC §8.2, DESIGN §6.1, §6.6)', () => 
       created: new Date('2026-11-01T10:00:00Z'),
       modified: new Date('2026-11-01T10:00:00Z'),
     })
-  /** The order's id in the database: the API gives its address. */
-  const orderId = async (address: string) => {
-    const message = address.split('-').at(-1) as string
-    const { rows } = await h.db.execute<{ id: string }>(sql`
-      SELECT id FROM custom_orders WHERE tg_message_id = ${Number(message)}`)
-    return rows[0]?.id
-  }
   const orderRow = async (group: string) => {
-    const { rows } = await h.db.execute<{ order_id: string | null }>(sql`
-      SELECT custom_order_id AS order_id FROM inbox_groups WHERE id = ${group}::uuid`)
-    return rows[0]?.order_id ?? null
+    const { rows } = await h.db.execute<{ code: string | null }>(sql`
+      SELECT hub_order_code AS code FROM inbox_groups WHERE id = ${group}::uuid`)
+    return rows[0]?.code ?? null
+  }
+  const deliveries = async (code: string) => {
+    const { rows } = await h.db.execute<{ part: string; files: number }>(sql`
+      SELECT d.part,
+             (SELECT count(*)::int FROM asset_manifest_entries e WHERE e.manifest_id = d.manifest_id)
+               AS files
+        FROM hub_order_deliveries d
+       WHERE d.model_id = ${h.modelId}::uuid AND d.order_code = ${code} AND d.retracts_id IS NULL
+       ORDER BY d.linked_at`)
+    return rows
   }
 
+  // `.mp4`: the test's master of a `.mov` is registered as a photo (see `makeReady`).
   it('one order by the words of its brief in another alphabet and the length is chosen by itself', async () => {
-    await newOrder({ brief: 'Минет и наездница, в конце скажи go hard', duration_raw: '6 минут' })
-    const path = `${LORA_ROOT}/3. Customs/6-08 го хард.mov`
+    const order = await newOrder({
+      brief: 'Минет и наездница, в конце скажи go hard',
+      duration: '6 минут',
+    })
+    const path = `${LORA_ROOT}/3. Customs/6-08 го хард.mp4`
     upload(path, 5101)
     await scan()
     const { group_id, draft_id } = await groupOfPath(path)
-    expect(await orderRow(group_id)).not.toBeNull()
+    expect(await orderRow(group_id)).toBe(order.id)
     await fetchAll()
     await makeReady(draft_id)
     const group = await groupView(group_id)
     expect(group.state).toMatchObject({
       kind: 'ready',
-      note: { kind: 'order_part', proposed: true },
+      note: { kind: 'order_part', order_id: order.id, proposed: true },
     })
     expect(group.hints).toEqual([
-      expect.objectContaining({ kind: 'order_match', text: expect.stringContaining('«хард»') }),
+      expect.objectContaining({
+        kind: 'order_match',
+        text: expect.stringMatching(new RegExp(`^Заказ ${order.id} «.*«хард»`)),
+      }),
     ])
     // «Принять N» of the screen leaves it to a person; «Принять как сдачу» links it.
     expect(needsOwnAccept(InboxGroupSchema.parse(group))).toBe(true)
     expect((await accept(group_id)).json()).toMatchObject({ how: 'delivery' })
+    expect(await deliveries(order.id)).toEqual([{ part: 'video', files: 1 }])
   })
 
   it('a second order of the same words turns the choice into a question', async () => {
-    await newOrder({ brief: 'Свечи в ванной с пеной', duration_raw: '3 минуты' })
+    const first = await newOrder({ brief: 'Свечи в ванной с пеной', duration: '3 минуты' })
     const path = `${LORA_ROOT}/3. Customs/4-30 свечи в ванной.mov`
     upload(path, 5106)
     await scan()
     const { group_id } = await groupOfPath(path)
-    expect(await orderRow(group_id)).not.toBeNull()
-    await newOrder({ brief: 'Свечи в ванной, второй вариант', duration_raw: '3 минуты' })
+    expect(await orderRow(group_id)).toBe(first.id)
+    const second = await newOrder({ brief: 'Свечи в ванной, второй вариант', duration: '3 минуты' })
     expect(await orderRow(group_id)).toBeNull()
     const group = await groupView(group_id)
     expect(group.state).toEqual({ kind: 'decision', decision: 'which_order' })
-    expect(group.candidates).toHaveLength(2)
+    expect(group.candidates.map((one: { order_id: string }) => one.order_id).sort()).toEqual(
+      [first.id, second.id].sort(),
+    )
     expect(group.hints).toEqual([])
+    // «Этот заказ» on one of them ends the rule's word: the next read leaves it as it is.
+    const chosen = await call(app, {
+      method: 'POST',
+      url: `/api/v1/lora/inbox/groups/${group_id}:decide`,
+      as: owner,
+      key: newKey(),
+      body: { decision: 'which_order', order_id: second.id },
+    })
+    expect(chosen.statusCode, chosen.body).toBe(200)
+    await readHub(hubOrders)
+    expect(await orderRow(group_id)).toBe(second.id)
   })
 
-  it('a custom that came before its order gets it when the order is made', async () => {
+  it('a custom that came before its order gets it at the next read of Hub', async () => {
     const path = `${LORA_ROOT}/3. Customs/5-10 шпагат у стены.mov`
     upload(path, 5102)
     await scan()
     const { group_id } = await groupOfPath(path)
     expect(await orderRow(group_id)).toBeNull()
-    const order = await newOrder({ brief: 'Шпагат у стены в чулках', duration_raw: '5 минут' })
-    expect(await orderRow(group_id)).toBe(await orderId(order.id))
+    const order = await newOrder({ brief: 'Шпагат у стены в чулках', duration: '5 минут' })
+    expect(await orderRow(group_id)).toBe(order.id)
   })
 
   it('two orders by the words ask «Какой заказ?» without a choice', async () => {
-    await newOrder({ brief: 'Йога на балконе утром', duration_raw: '3 минуты' })
-    await newOrder({ brief: 'Йога на балконе вечером', duration_raw: '3 минуты' })
+    await newOrder({ brief: 'Йога на балконе утром', duration: '3 минуты' })
+    await newOrder({ brief: 'Йога на балконе вечером', duration: '3 минуты' })
     const path = `${LORA_ROOT}/3. Customs/3-20 йога на балконе.mov`
     upload(path, 5103)
     await scan()
@@ -948,6 +1087,97 @@ describe('which order a new custom is (SPEC §8.2, DESIGN §6.1, §6.6)', () => 
     const group = await groupView(group_id)
     expect(group.state).toEqual({ kind: 'decision', decision: 'which_order' })
     expect(group.candidates).toHaveLength(2)
+  })
+
+  it('an order of the archive the group has is never taken off or doubled by the rule', async () => {
+    // Before the audit of 03.12.2026 the rule chose ContentOps' own orders (W0-4): such a group
+    // keeps its order, and a hub order of the same words never fails the scan or the read.
+    const created = await call(app, {
+      method: 'POST',
+      url: '/api/v1/lora/orders',
+      as: owner,
+      key: newKey(),
+      body: {
+        message_url: 'https://t.me/c/2627984998/7/7999',
+        card_author: 'Чаттер',
+        card_at: '2026-10-28T10:00:00Z',
+        buyer: null,
+        account: null,
+        brief: 'Прыжки на батуте',
+        duration_raw: '4 минуты',
+        wants_video: true,
+        wants_photos: 0,
+        deadline: null,
+        fan_name: 'unknown',
+        card_text: null,
+      },
+    })
+    expect(created.statusCode, created.body).toBe(201)
+    const path = `${LORA_ROOT}/3. Customs/4-10 прыжки на батуте.mov`
+    upload(path, 5107)
+    await scan()
+    const { group_id } = await groupOfPath(path)
+    const before = await groupView(group_id)
+    const archived = await call(app, {
+      method: 'PATCH',
+      url: `/api/v1/lora/inbox/groups/${group_id}`,
+      as: owner,
+      key: newKey(),
+      ifMatch: before.version,
+      body: { order_id: created.json().id },
+    })
+    expect(archived.statusCode, archived.body).toBe(200)
+    await newOrder({ brief: 'Прыжки на батуте в купальнике', duration: '4 минуты' })
+    const { rows } = await h.db.execute<{ archive: string | null; hub: string | null }>(sql`
+      SELECT custom_order_id::text AS archive, hub_order_code AS hub
+        FROM inbox_groups WHERE id = ${group_id}::uuid`)
+    expect(rows).toEqual([{ archive: expect.any(String), hub: null }])
+    expect((await groupView(group_id)).fields.order_id).toBe(rows[0]?.archive)
+  })
+
+  it('an order recorded after the last read is asked of Hub by its code', async () => {
+    const path = `${LORA_ROOT}/3. Customs/Свежий заказ.mp4`
+    upload(path, 5108)
+    await scan()
+    const { group_id } = await groupOfPath(path)
+    const before = await groupView(group_id)
+    const choose = (code: string) =>
+      call(app, {
+        method: 'PATCH',
+        url: `/api/v1/lora/inbox/groups/${group_id}`,
+        as: owner,
+        key: newKey(),
+        ifMatch: before.version,
+        body: { order_id: code },
+      })
+    // Not in Hub at all: as before, «нет в последнем чтении Hub».
+    expect((await choose('K-9998')).statusCode).toBe(404)
+    // Recorded a minute ago on the model's page (`freshHub`): found by its code and added to
+    // the read. Another model's order is not this model's to take.
+    await withActorTx(
+      h.db,
+      { actor: SYSTEM_ACTOR('test'), action: 'test', requestId: randomUUID() },
+      (tx) =>
+        tx.execute(sql`
+          UPDATE accounts SET hub_page_ref = 'lora-1'
+           WHERE model_id = ${h.modelId}::uuid AND code = 'lora-1'`),
+    )
+    fresh.set('K-9997', {
+      ...hubOrderOf('K-9997', { brief: 'Чужой заказ' }),
+      pageLabel: 'someone-else',
+    })
+    expect((await choose('K-9997')).statusCode).toBe(404)
+    fresh.set('K-9999', {
+      ...hubOrderOf('K-9999', { brief: 'Свежий заказ из Hub' }),
+      pageLabel: 'lora-1',
+    })
+    const chosen = await choose('K-9999')
+    expect(chosen.statusCode, chosen.body).toBe(200)
+    expect(chosen.json()).toMatchObject({ fields: { order_id: 'K-9999' } })
+    const { rows } = await h.db.execute<{ codes: string[] }>(sql`
+      SELECT array_agg(one ->> 'code') AS codes FROM hub_order_reads, jsonb_array_elements(orders) one
+       WHERE model_id = ${h.modelId}::uuid`)
+    expect(rows[0]?.codes).toContain('K-9999')
   })
 
   it('a custom for a hub order is accepted as its delivery, and the hub hears of it', async () => {
@@ -1037,24 +1267,16 @@ describe('which order a new custom is (SPEC §8.2, DESIGN §6.1, §6.6)', () => 
     expect(detail.json()).toMatchObject({ hub_order: { code: 'K-9001', title: 'танец для хаба' } })
   })
 
-  it('a folder that answers one card is one custom of parts, delivered when the model wrote', async () => {
-    const order = await newOrder({ brief: 'Видео из 4 этапов, можно не одним дублем' })
+  it('a folder that answers one card is one custom of parts, delivered as one video', async () => {
     // Лора, 25.10.2026: the reply to the card names the folder, not the files.
-    const line = await call(app, {
-      method: 'POST',
-      url: `/api/v1/lora/orders/${order.id}/messages`,
-      as: owner,
-      key: newKey(),
-      body: {
-        message_url: 'https://t.me/c/2627984998/3/9993',
-        kind: 'delivery',
-        at: '2026-10-29T14:04:00Z',
-        author: 'Модель',
+    const order = await newOrder({
+      brief: 'Видео из 4 этапов, можно не одним дублем',
+      line: {
         excerpt: 'Папка кастом>папка 4 видео',
+        ref: 'tg:2627984998/3/9993',
+        at: '2026-10-29T14:04:00Z',
       },
     })
-    expect(line.statusCode).toBe(201)
-    // `.mp4`: the test's master of a `.mov` is registered as a photo (see `makeReady`).
     const folder = `${LORA_ROOT}/3. Customs/4 Видео`
     upload(`${folder}/Видео 25.10.2026, 6 17 30 PM.mp4`, 5201)
     upload(`${folder}/Видео 25.10.2026, 6 19 31 PM.mp4`, 5202)
@@ -1066,7 +1288,7 @@ describe('which order a new custom is (SPEC §8.2, DESIGN §6.1, §6.6)', () => 
       SELECT id, group_id FROM inbox_drafts WHERE path LIKE ${`${folder}/%`} ORDER BY path`)
     expect(new Set(drafts.map((draft) => draft.group_id)).size).toBe(1)
     const group = drafts[0]?.group_id as string
-    expect(await orderRow(group)).toBe(await orderId(order.id))
+    expect(await orderRow(group)).toBe(order.id)
     for (const draft of drafts) await makeReady(draft.id)
     const accepted = await accept(group)
     expect(accepted.json()).toMatchObject({
@@ -1086,32 +1308,21 @@ describe('which order a new custom is (SPEC §8.2, DESIGN §6.1, §6.6)', () => 
       { name: 'Видео 25.10.2026, 6 17 30 PM.mp4', handle: 'clip01' },
       { name: 'Видео 25.10.2026, 6 19 31 PM.mp4', handle: 'clip02' },
     ])
-    const { rows: delivered } = await h.db.execute<{ at: string; files: number }>(sql`
-      SELECT to_char(d.delivered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI') AS at,
-             (SELECT count(*)::int FROM asset_manifest_entries e WHERE e.manifest_id = d.manifest_id)
-               AS files
-        FROM custom_order_deliveries d WHERE d.order_id = ${await orderId(order.id)}::uuid`)
-    // One delivery of the video with its three files, at the time of the model's line.
-    expect(delivered).toEqual([{ at: '2026-10-29T14:04', files: 3 }])
+    // One delivery of the video with its three files.
+    expect(await deliveries(order.id)).toEqual([{ part: 'video', files: 3 }])
   })
 
   it('a photo that came with the video of an order without photos stays in the custom, no delivery', async () => {
     // Ари, заказ 1629: the video and a photo of the look before the shoot, in one folder.
-    const order = await newOrder({ brief: 'Душ в белой рубашке', duration_raw: '5 минут' })
-    const line = await call(app, {
-      method: 'POST',
-      url: `/api/v1/lora/orders/${order.id}/messages`,
-      as: owner,
-      key: newKey(),
-      body: {
-        message_url: 'https://t.me/c/2627984998/3/9995',
-        kind: 'delivery',
-        at: '2026-10-30T18:00:00Z',
-        author: 'Модель',
+    const order = await newOrder({
+      brief: 'Душ в белой рубашке',
+      duration: '5 минут',
+      line: {
         excerpt: 'Папка кастом>папка душ рубашка',
+        ref: 'tg:2627984998/3/9995',
+        at: '2026-10-30T18:00:00Z',
       },
     })
-    expect(line.statusCode).toBe(201)
     const folder = `${LORA_ROOT}/3. Customs/Душ рубашка`
     upload(`${folder}/IMG_1723.jpg`, 5401)
     upload(`${folder}/IMG_1733.mp4`, 5402)
@@ -1121,7 +1332,7 @@ describe('which order a new custom is (SPEC §8.2, DESIGN §6.1, §6.6)', () => 
       SELECT id, group_id FROM inbox_drafts WHERE path LIKE ${`${folder}/%`} ORDER BY path`)
     expect(new Set(drafts.map((draft) => draft.group_id)).size).toBe(1)
     const group = drafts[0]?.group_id as string
-    expect(await orderRow(group)).toBe(await orderId(order.id))
+    expect(await orderRow(group)).toBe(order.id)
     for (const draft of drafts) await makeReady(draft.id)
     const accepted = await accept(group)
     expect(accepted.json()).toMatchObject({ how: 'delivery' })
@@ -1133,60 +1344,7 @@ describe('which order a new custom is (SPEC §8.2, DESIGN §6.1, §6.6)', () => 
         JOIN item_memberships m ON m.asset_id = v.asset_id AND m.kind = 'owned'
        WHERE d.group_id = ${group}::uuid ORDER BY m.role`)
     expect(files.map((file) => file.handle)).toEqual(['master', 'pic01'])
-    const { rows: delivered } = await h.db.execute<{ part: string; files: number }>(sql`
-      SELECT d.part,
-             (SELECT count(*)::int FROM asset_manifest_entries e WHERE e.manifest_id = d.manifest_id)
-               AS files
-        FROM custom_order_deliveries d WHERE d.order_id = ${await orderId(order.id)}::uuid`)
-    expect(delivered).toEqual([{ part: 'video', files: 1 }])
-    const view = await call(app, {
-      method: 'GET',
-      url: `/api/v1/lora/orders/${order.id}`,
-      as: owner,
-    })
-    expect(view.json()).toMatchObject({ state: 'delivered', deliveries: [{ part: 'video' }] })
-  })
-
-  it('a fix of a delivered order with an open revision is «похоже на исправление»', async () => {
-    const order = await newOrder({ brief: 'Танец живота с музыкой', duration_raw: '3 минуты' })
-    // `.mp4`: the test's master of a `.mov` is registered as a photo (see `makeReady`).
-    const first = `${LORA_ROOT}/3. Customs/3-41 танец живота.mp4`
-    upload(first, 5104)
-    await scan()
-    await fetchAll()
-    const one = await groupOfPath(first)
-    expect(await orderRow(one.group_id)).toBe(await orderId(order.id))
-    await makeReady(one.draft_id)
-    const delivered = await accept(one.group_id)
-    expect(delivered.json()).toMatchObject({ how: 'delivery' })
-    const custom = delivered.json().item_id as string
-    const revision = await call(app, {
-      method: 'POST',
-      url: `/api/v1/lora/orders/${order.id}/revisions`,
-      as: owner,
-      key: newKey(),
-      body: { text: 'без музыки', message_url: null },
-    })
-    expect(revision.statusCode).toBe(201)
-
-    const second = `${LORA_ROOT}/3. Customs/3-39 танец живота без музыки.mp4`
-    upload(second, 5105)
-    await scan()
-    await fetchAll()
-    const two = await groupOfPath(second)
-    await makeReady(two.draft_id)
-    const group = await groupView(two.group_id)
-    expect(group.state).toMatchObject({ kind: 'ready', note: { kind: 'fix_of', item_id: custom } })
-    const fixed = await accept(two.group_id)
-    expect(fixed.json()).toMatchObject({ item_id: custom, how: 'fix', next_step: 'Закрыть заказ' })
-    const { rows } = await h.db.execute<{ versions: number; done: boolean; basis: string }>(sql`
-      SELECT (SELECT count(*)::int FROM asset_versions v
-                JOIN item_memberships m ON m.asset_id = v.asset_id AND m.role = 'master'
-                JOIN content_items i ON i.id = m.item_id
-               WHERE public_item_id(i.type, i.number) = ${custom}) AS versions,
-             r.done, r.done_basis AS basis
-        FROM custom_order_revisions r WHERE r.order_id = ${await orderId(order.id)}::uuid`)
-    expect(rows).toEqual([{ versions: 2, done: true, basis: 'checked' }])
+    expect(await deliveries(order.id)).toEqual([{ part: 'video', files: 1 }])
   })
 })
 
@@ -1321,6 +1479,42 @@ describe('a fetch that gave up (SPEC §6.1)', () => {
     const { rows } = await h.db.execute<{ fetched: boolean }>(sql`
       SELECT source_sha256 IS NOT NULL AS fetched FROM inbox_drafts WHERE id = ${draft_id}::uuid`)
     expect(rows[0]?.fetched).toBe(true)
+  })
+})
+
+describe('a media work that gave up (SPEC §6.1)', () => {
+  it('shows ▲ with its error instead of «готовится» for good, and «Повторить» runs it again', async () => {
+    const path = `${LORA_ROOT}/6. Life/Не собрался/01.jpg`
+    h.dropbox.tree.addFile(path, 2750)
+    await scan()
+    await fetchAll()
+    const { group_id, draft_id } = await groupOfPath(path)
+    // The decode kept failing with no verdict and the runner spent the attempts.
+    await h.db.execute(sql`
+      UPDATE work_operations
+         SET state = 'failed', finished_at = now(), failure_kind = 'transient',
+             error_code = 'transient', error_text = 'vips:  out of memory'
+       WHERE kind = 'derive_image' AND draft_id = ${draft_id}::uuid`)
+    const view = () =>
+      call(app, { method: 'GET', url: `/api/v1/lora/inbox/groups/${group_id}`, as: owner })
+    expect((await view()).json().state).toEqual({
+      kind: 'error',
+      error: 'master_failed',
+      detail: 'обработка не удалась: vips: out of memory',
+    })
+    const retried = await call(app, {
+      method: 'POST',
+      url: `/api/v1/lora/inbox/groups/${group_id}:retry`,
+      as: owner,
+      key: newKey(),
+    })
+    expect(retried.statusCode).toBe(200)
+    const { rows } = await h.db.execute<{ state: string }>(sql`
+      SELECT state FROM work_operations
+       WHERE kind = 'derive_image' AND draft_id = ${draft_id}::uuid
+       ORDER BY created_at DESC LIMIT 1`)
+    expect(rows[0]?.state).toBe('pending')
+    expect((await view()).json().state.kind).not.toBe('error')
   })
 })
 

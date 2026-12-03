@@ -1778,55 +1778,6 @@ export const hubPosts = pgTable("hub_posts", {
 	check("hub_posts_wall_refs_array", sql`jsonb_typeof(wall_refs) = 'array'::text`),
 ]);
 
-export const inboxDraftCandidates = pgTable("inbox_draft_candidates", {
-	modelId: uuid("model_id").notNull(),
-	id: uuid().default(sql`uuidv7()`).notNull(),
-	draftId: uuid("draft_id").notNull(),
-	kind: text().notNull(),
-	orderId: uuid("order_id"),
-	itemId: uuid("item_id"),
-	versionId: uuid("version_id"),
-	score: doublePrecision(),
-	signals: jsonb(),
-	evidenceRefs: jsonb("evidence_refs"),
-	conflictsWith: uuid("conflicts_with").array(),
-	chosen: boolean().default(false).notNull(),
-	chosenAt: timestamp("chosen_at", { withTimezone: true, mode: 'string' }),
-	chosenBy: uuid("chosen_by"),
-	dismissedAt: timestamp("dismissed_at", { withTimezone: true, mode: 'string' }),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-}, (table): PgTableExtraConfigValue[] => [
-	uniqueIndex("inbox_draft_candidates_chosen").using("btree", table.modelId.asc().nullsLast().op("text_ops"), table.draftId.asc().nullsLast().op("text_ops"), table.kind.asc().nullsLast().op("uuid_ops")).where(sql`chosen`),
-	foreignKey({
-			columns: [table.chosenBy],
-			foreignColumns: [principals.id],
-			name: "inbox_draft_candidates_chosen_by_fkey"
-		}).onDelete("restrict"),
-	foreignKey({
-			columns: [table.modelId, table.draftId],
-			foreignColumns: [inboxDrafts.id, inboxDrafts.modelId],
-			name: "inbox_draft_candidates_model_id_draft_id_fkey"
-		}).onDelete("restrict"),
-	foreignKey({
-			columns: [table.modelId, table.itemId],
-			foreignColumns: [contentItems.id, contentItems.modelId],
-			name: "inbox_draft_candidates_model_id_item_id_fkey"
-		}).onDelete("restrict"),
-	foreignKey({
-			columns: [table.modelId, table.versionId],
-			foreignColumns: [assetVersions.id, assetVersions.modelId],
-			name: "inbox_draft_candidates_model_id_version_id_fkey"
-		}).onDelete("restrict"),
-	foreignKey({
-			columns: [table.modelId, table.orderId],
-			foreignColumns: [customOrders.id, customOrders.modelId],
-			name: "inbox_draft_candidates_model_id_order_id_fkey"
-		}).onDelete("restrict"),
-	primaryKey({ columns: [table.id, table.modelId], name: "inbox_draft_candidates_pkey"}),
-	unique("inbox_draft_candidates_link").on(table.draftId, table.itemId, table.kind, table.modelId, table.orderId, table.versionId),
-	check("inbox_draft_candidates_kind_check", sql`kind = ANY (ARRAY['order'::text, 'existing_item'::text, 'exact_duplicate'::text, 'similar_photo'::text, 'similar_video'::text, 'legacy_id'::text, 'source_parent'::text, 'content_type'::text])`),
-]);
-
 export const downloadReceiptEntries = pgTable("download_receipt_entries", {
 	modelId: uuid("model_id").notNull(),
 	id: uuid().default(sql`uuidv7()`).notNull(),
@@ -2058,6 +2009,58 @@ export const reviewCases = pgTable("review_cases", {
 	check("review_cases_blob_sha256_check", sql`octet_length(blob_sha256) = 32`),
 	check("review_cases_resolved", sql`(state = 'open'::text) = (resolved_at IS NULL)`),
 	check("review_cases_kind_check", sql`kind = ANY (ARRAY['cross_model_duplicate'::text, 'legacy_unparsed'::text, 'merge_split'::text, 'unreadable_input'::text, 'smm_folder'::text, 'number_hole'::text, 'custom_copy'::text])`),
+]);
+
+export const inboxDraftCandidates = pgTable("inbox_draft_candidates", {
+	modelId: uuid("model_id").notNull(),
+	id: uuid().default(sql`uuidv7()`).notNull(),
+	draftId: uuid("draft_id").notNull(),
+	kind: text().notNull(),
+	orderId: uuid("order_id"),
+	itemId: uuid("item_id"),
+	versionId: uuid("version_id"),
+	score: doublePrecision(),
+	signals: jsonb(),
+	evidenceRefs: jsonb("evidence_refs"),
+	conflictsWith: uuid("conflicts_with").array(),
+	chosen: boolean().default(false).notNull(),
+	chosenAt: timestamp("chosen_at", { withTimezone: true, mode: 'string' }),
+	chosenBy: uuid("chosen_by"),
+	dismissedAt: timestamp("dismissed_at", { withTimezone: true, mode: 'string' }),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	hubOrderCode: text("hub_order_code"),
+}, (table): PgTableExtraConfigValue[] => [
+	uniqueIndex("inbox_draft_candidates_chosen").using("btree", table.modelId.asc().nullsLast().op("text_ops"), table.draftId.asc().nullsLast().op("text_ops"), table.kind.asc().nullsLast().op("text_ops")).where(sql`chosen`),
+	foreignKey({
+			columns: [table.chosenBy],
+			foreignColumns: [principals.id],
+			name: "inbox_draft_candidates_chosen_by_fkey"
+		}).onDelete("restrict"),
+	foreignKey({
+			columns: [table.modelId, table.draftId],
+			foreignColumns: [inboxDrafts.id, inboxDrafts.modelId],
+			name: "inbox_draft_candidates_model_id_draft_id_fkey"
+		}).onDelete("restrict"),
+	foreignKey({
+			columns: [table.modelId, table.itemId],
+			foreignColumns: [contentItems.id, contentItems.modelId],
+			name: "inbox_draft_candidates_model_id_item_id_fkey"
+		}).onDelete("restrict"),
+	foreignKey({
+			columns: [table.modelId, table.versionId],
+			foreignColumns: [assetVersions.id, assetVersions.modelId],
+			name: "inbox_draft_candidates_model_id_version_id_fkey"
+		}).onDelete("restrict"),
+	foreignKey({
+			columns: [table.modelId, table.orderId],
+			foreignColumns: [customOrders.id, customOrders.modelId],
+			name: "inbox_draft_candidates_model_id_order_id_fkey"
+		}).onDelete("restrict"),
+	primaryKey({ columns: [table.id, table.modelId], name: "inbox_draft_candidates_pkey"}),
+	unique("inbox_draft_candidates_link").on(table.draftId, table.hubOrderCode, table.itemId, table.kind, table.modelId, table.orderId, table.versionId),
+	check("inbox_draft_candidates_kind_check", sql`kind = ANY (ARRAY['order'::text, 'existing_item'::text, 'exact_duplicate'::text, 'similar_photo'::text, 'similar_video'::text, 'legacy_id'::text, 'source_parent'::text, 'content_type'::text])`),
+	check("inbox_draft_candidates_hub_order_code_check", sql`hub_order_code ~ '^K-[1-9][0-9]{0,15}$'::text`),
+	check("inbox_draft_candidates_one_order", sql`(order_id IS NULL) OR (hub_order_code IS NULL)`),
 ]);
 
 export const customOrderRevisions = pgTable("custom_order_revisions", {
@@ -3558,4 +3561,5 @@ export const catalogIndex = pgView("catalog_index", {	modelId: uuid("model_id"),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }),
 	orderId: uuid("order_id"),
 	deliveredAt: timestamp("delivered_at", { withTimezone: true, mode: 'string' }),
-}).with({"securityInvoker":true}).as(sql`SELECT i.model_id, i.id AS item_id, public_item_id(i.type, i.number) AS public_id, i.type, i.number, i.title, i.title_en, COALESCE(tg.slugs, '{}'::text[]) AS tags, CASE WHEN af.confirmed > 0 AND af.confirmed = af.total THEN 'confirmed'::text WHEN af.confirmed > 0 THEN 'partial'::text ELSE 'draft'::text END AS markup_state, cv.version_id AS cover_version_id, cv.width AS cover_width, cv.height AS cover_height, cv.thumb320_generation_id AS cover_thumb320_generation_id, cv.thumb640_generation_id AS cover_thumb640_generation_id, m.duration_ms, m.photo_count, m.video_count, m.version_count, COALESCE(m.has_teaser, false) AS has_teaser, m.size_bytes, COALESCE(arrival.arrived_at, i.created_at) AS arrived_at, i.shot_on, i.ppv_kind, i.raw_purpose, ppv.public_id AS ppv_made_as, COALESCE(cd.name_in_media, i.name_in_media) AS name_in_media, i.has_second_person, CASE WHEN i.type = 'SET'::text THEN COALESCE(m.selected_count, 0) ELSE NULL::integer END AS selected_count, CASE WHEN i.type = 'SET'::text THEN COALESCE(m.processed_count, 0) ELSE NULL::integer END AS processed_count, CASE WHEN i.type = 'LIFE'::text THEN COALESCE(m.life_unassigned, 0) ELSE NULL::integer END AS life_unassigned, CASE WHEN i.type = 'LIFE'::text THEN COALESCE(m.life_chat_count, 0) ELSE NULL::integer END AS life_chat_count, CASE WHEN i.type = 'LIFE'::text THEN COALESCE(m.life_feed_count, 0) ELSE NULL::integer END AS life_feed_count, i.type = 'CUS'::text AND COALESCE(m.video_count, 0) = 0 AND COALESCE(m.photo_count, 0) > 0 AS photo_custom, COALESCE(al.aliases, '{}'::text[]) AS aliases, pc.code AS promo_channel_code, i.created_at, i.updated_at, cd.order_id, cd.delivered_at FROM content_items i LEFT JOIN promo_channels pc ON pc.model_id = i.model_id AND pc.id = i.promo_channel_id LEFT JOIN LATERAL ( SELECT array_agg(DISTINCT COALESCE(merged.slug, t.slug) ORDER BY (COALESCE(merged.slug, t.slug))) AS slugs FROM item_tags it JOIN tags t ON t.id = it.tag_id LEFT JOIN tags merged ON merged.id = t.merged_into_tag_id WHERE it.model_id = i.model_id AND it.item_id = i.id) tg ON true LEFT JOIN LATERAL ( SELECT count(*) AS total, count(*) FILTER (WHERE f.confirmed_value_version = f.value_version) AS confirmed FROM ( SELECT f_1.value_version, f_1.confirmed_value_version FROM annotation_fields f_1 WHERE f_1.model_id = i.model_id AND f_1.item_id = i.id UNION ALL SELECT f_1.value_version, f_1.confirmed_value_version FROM annotation_fields f_1 WHERE f_1.model_id = i.model_id AND (f_1.version_id IN ( SELECT a.current_version_id FROM item_memberships im JOIN assets a ON a.model_id = im.model_id AND a.id = im.asset_id WHERE im.model_id = i.model_id AND im.item_id = i.id AND im.kind = 'owned'::text AND im.removed_at IS NULL))) f) af ON true LEFT JOIN LATERAL ( SELECT v.id AS version_id, v.width, v.height, ( SELECT g.id FROM rendition_generations g WHERE g.master_sha256 = v.master_sha256 AND g.kind = 'thumb320'::text AND g.is_active AND g.state = 'ready'::text AND NOT g.meta_stripped ORDER BY g.ready_at DESC LIMIT 1) AS thumb320_generation_id, ( SELECT g.id FROM rendition_generations g WHERE g.master_sha256 = v.master_sha256 AND g.kind = 'thumb640'::text AND g.is_active AND g.state = 'ready'::text AND NOT g.meta_stripped ORDER BY g.ready_at DESC LIMIT 1) AS thumb640_generation_id FROM item_memberships im JOIN assets a ON a.model_id = im.model_id AND a.id = im.asset_id JOIN asset_versions v ON v.model_id = a.model_id AND v.id = COALESCE(im.pinned_version_id, a.current_version_id) WHERE im.model_id = i.model_id AND im.item_id = i.id AND (im.id = i.cover_membership_id OR i.cover_membership_id IS NULL AND im.removed_at IS NULL) ORDER BY im.display_position, im.added_at, im.id LIMIT 1) cv ON true LEFT JOIN LATERAL ( SELECT count(*) FILTER (WHERE a.media_kind = 'image'::text AND im.variant_no = 0)::integer AS photo_count, count(*) FILTER (WHERE a.media_kind = 'video'::text AND im.variant_no = 0)::integer AS video_count, max(v.version_no) FILTER (WHERE im.kind = 'owned'::text) AS version_count, bool_or(im.kind = 'owned'::text AND im.role = 'teaser'::text) AS has_teaser, COALESCE(max(v.duration_ms) FILTER (WHERE im.kind = 'owned'::text AND im.role = 'master'::text AND im.variant_no = 0), sum(v.duration_ms) FILTER (WHERE a.media_kind = 'video'::text AND im.variant_no = 0)::bigint) AS duration_ms, sum(b.byte_size)::bigint AS size_bytes, count(*) FILTER (WHERE im.selected)::integer AS selected_count, count(*) FILTER (WHERE im.role = 'ed'::text)::integer AS processed_count, count(*) FILTER (WHERE im.life_use IS NULL)::integer AS life_unassigned, count(*) FILTER (WHERE im.life_use = ANY (ARRAY['chats'::text, 'both'::text]))::integer AS life_chat_count, count(*) FILTER (WHERE im.life_use = ANY (ARRAY['feed'::text, 'both'::text]))::integer AS life_feed_count FROM item_memberships im JOIN assets a ON a.model_id = im.model_id AND a.id = im.asset_id JOIN asset_versions v ON v.model_id = a.model_id AND v.id = COALESCE(im.pinned_version_id, a.current_version_id) JOIN blobs b ON b.sha256 = v.master_sha256 WHERE im.model_id = i.model_id AND im.item_id = i.id AND im.removed_at IS NULL) m ON true LEFT JOIN LATERAL ( SELECT min(COALESCE(r.remote_created_at, r.detected_at)) AS arrived_at FROM item_memberships im JOIN asset_versions v ON v.model_id = im.model_id AND v.asset_id = im.asset_id JOIN source_revisions r ON r.model_id = v.model_id AND r.id = v.source_revision_id WHERE im.model_id = i.model_id AND im.item_id = i.id AND im.kind = 'owned'::text) arrival ON true LEFT JOIN LATERAL ( SELECT public_item_id(c.type, c.number) AS public_id FROM provenance p JOIN content_items c ON c.model_id = p.model_id AND c.id = p.child_item_id WHERE p.model_id = i.model_id AND p.parent_item_id = i.id AND p.relation = 'ppv_from_custom'::text AND p.voided_by_id IS NULL AND c.deleted_at IS NULL ORDER BY c.number LIMIT 1) ppv ON i.type = 'CUS'::text LEFT JOIN LATERAL ( SELECT array_agg(DISTINCT a.value_raw ORDER BY a.value_raw) AS aliases FROM aliases a WHERE a.model_id = i.model_id AND a.item_id = i.id AND (a.kind = ANY (ARRAY['legacy_id'::text, 'merged_id'::text, 'vault_album'::text]))) al ON true LEFT JOIN LATERAL ( SELECT d.order_id, d.delivered_at, o.name_in_media FROM custom_order_deliveries d JOIN custom_orders o ON o.model_id = d.model_id AND o.id = d.order_id WHERE d.model_id = i.model_id AND d.item_id = i.id AND NOT (EXISTS ( SELECT 1 FROM custom_order_deliveries r WHERE r.retracts_id = d.id)) ORDER BY d.delivered_at, d.id LIMIT 1) cd ON i.type = 'CUS'::text WHERE i.deleted_at IS NULL`);
+	hubOrderCode: text("hub_order_code"),
+}).with({"securityInvoker":true}).as(sql`SELECT i.model_id, i.id AS item_id, public_item_id(i.type, i.number) AS public_id, i.type, i.number, i.title, i.title_en, COALESCE(tg.slugs, '{}'::text[]) AS tags, CASE WHEN af.confirmed > 0 AND af.confirmed = af.total THEN 'confirmed'::text WHEN af.confirmed > 0 THEN 'partial'::text ELSE 'draft'::text END AS markup_state, cv.version_id AS cover_version_id, cv.width AS cover_width, cv.height AS cover_height, cv.thumb320_generation_id AS cover_thumb320_generation_id, cv.thumb640_generation_id AS cover_thumb640_generation_id, m.duration_ms, m.photo_count, m.video_count, m.version_count, COALESCE(m.has_teaser, false) AS has_teaser, m.size_bytes, COALESCE(arrival.arrived_at, i.created_at) AS arrived_at, i.shot_on, i.ppv_kind, i.raw_purpose, ppv.public_id AS ppv_made_as, COALESCE(cd.name_in_media, i.name_in_media) AS name_in_media, i.has_second_person, CASE WHEN i.type = 'SET'::text THEN COALESCE(m.selected_count, 0) ELSE NULL::integer END AS selected_count, CASE WHEN i.type = 'SET'::text THEN COALESCE(m.processed_count, 0) ELSE NULL::integer END AS processed_count, CASE WHEN i.type = 'LIFE'::text THEN COALESCE(m.life_unassigned, 0) ELSE NULL::integer END AS life_unassigned, CASE WHEN i.type = 'LIFE'::text THEN COALESCE(m.life_chat_count, 0) ELSE NULL::integer END AS life_chat_count, CASE WHEN i.type = 'LIFE'::text THEN COALESCE(m.life_feed_count, 0) ELSE NULL::integer END AS life_feed_count, i.type = 'CUS'::text AND COALESCE(m.video_count, 0) = 0 AND COALESCE(m.photo_count, 0) > 0 AS photo_custom, COALESCE(al.aliases, '{}'::text[]) AS aliases, pc.code AS promo_channel_code, i.created_at, i.updated_at, cd.order_id, LEAST(cd.delivered_at, hd.delivered_at) AS delivered_at, hd.order_code AS hub_order_code FROM content_items i LEFT JOIN promo_channels pc ON pc.model_id = i.model_id AND pc.id = i.promo_channel_id LEFT JOIN LATERAL ( SELECT array_agg(DISTINCT COALESCE(merged.slug, t.slug) ORDER BY (COALESCE(merged.slug, t.slug))) AS slugs FROM item_tags it JOIN tags t ON t.id = it.tag_id LEFT JOIN tags merged ON merged.id = t.merged_into_tag_id WHERE it.model_id = i.model_id AND it.item_id = i.id) tg ON true LEFT JOIN LATERAL ( SELECT count(*) AS total, count(*) FILTER (WHERE f.confirmed_value_version = f.value_version) AS confirmed FROM ( SELECT f_1.value_version, f_1.confirmed_value_version FROM annotation_fields f_1 WHERE f_1.model_id = i.model_id AND f_1.item_id = i.id UNION ALL SELECT f_1.value_version, f_1.confirmed_value_version FROM annotation_fields f_1 WHERE f_1.model_id = i.model_id AND (f_1.version_id IN ( SELECT a.current_version_id FROM item_memberships im JOIN assets a ON a.model_id = im.model_id AND a.id = im.asset_id WHERE im.model_id = i.model_id AND im.item_id = i.id AND im.kind = 'owned'::text AND im.removed_at IS NULL))) f) af ON true LEFT JOIN LATERAL ( SELECT v.id AS version_id, v.width, v.height, ( SELECT g.id FROM rendition_generations g WHERE g.master_sha256 = v.master_sha256 AND g.kind = 'thumb320'::text AND g.is_active AND g.state = 'ready'::text AND NOT g.meta_stripped ORDER BY g.ready_at DESC LIMIT 1) AS thumb320_generation_id, ( SELECT g.id FROM rendition_generations g WHERE g.master_sha256 = v.master_sha256 AND g.kind = 'thumb640'::text AND g.is_active AND g.state = 'ready'::text AND NOT g.meta_stripped ORDER BY g.ready_at DESC LIMIT 1) AS thumb640_generation_id FROM item_memberships im JOIN assets a ON a.model_id = im.model_id AND a.id = im.asset_id JOIN asset_versions v ON v.model_id = a.model_id AND v.id = COALESCE(im.pinned_version_id, a.current_version_id) WHERE im.model_id = i.model_id AND im.item_id = i.id AND (im.id = i.cover_membership_id OR i.cover_membership_id IS NULL AND im.removed_at IS NULL) ORDER BY im.display_position, im.added_at, im.id LIMIT 1) cv ON true LEFT JOIN LATERAL ( SELECT count(*) FILTER (WHERE a.media_kind = 'image'::text AND im.variant_no = 0)::integer AS photo_count, count(*) FILTER (WHERE a.media_kind = 'video'::text AND im.variant_no = 0)::integer AS video_count, max(v.version_no) FILTER (WHERE im.kind = 'owned'::text) AS version_count, bool_or(im.kind = 'owned'::text AND im.role = 'teaser'::text) AS has_teaser, COALESCE(max(v.duration_ms) FILTER (WHERE im.kind = 'owned'::text AND im.role = 'master'::text AND im.variant_no = 0), sum(v.duration_ms) FILTER (WHERE a.media_kind = 'video'::text AND im.variant_no = 0)::bigint) AS duration_ms, sum(b.byte_size)::bigint AS size_bytes, count(*) FILTER (WHERE im.selected)::integer AS selected_count, count(*) FILTER (WHERE im.role = 'ed'::text)::integer AS processed_count, count(*) FILTER (WHERE im.life_use IS NULL)::integer AS life_unassigned, count(*) FILTER (WHERE im.life_use = ANY (ARRAY['chats'::text, 'both'::text]))::integer AS life_chat_count, count(*) FILTER (WHERE im.life_use = ANY (ARRAY['feed'::text, 'both'::text]))::integer AS life_feed_count FROM item_memberships im JOIN assets a ON a.model_id = im.model_id AND a.id = im.asset_id JOIN asset_versions v ON v.model_id = a.model_id AND v.id = COALESCE(im.pinned_version_id, a.current_version_id) JOIN blobs b ON b.sha256 = v.master_sha256 WHERE im.model_id = i.model_id AND im.item_id = i.id AND im.removed_at IS NULL) m ON true LEFT JOIN LATERAL ( SELECT min(COALESCE(r.remote_created_at, r.detected_at)) AS arrived_at FROM item_memberships im JOIN asset_versions v ON v.model_id = im.model_id AND v.asset_id = im.asset_id JOIN source_revisions r ON r.model_id = v.model_id AND r.id = v.source_revision_id WHERE im.model_id = i.model_id AND im.item_id = i.id AND im.kind = 'owned'::text) arrival ON true LEFT JOIN LATERAL ( SELECT public_item_id(c.type, c.number) AS public_id FROM provenance p JOIN content_items c ON c.model_id = p.model_id AND c.id = p.child_item_id WHERE p.model_id = i.model_id AND p.parent_item_id = i.id AND p.relation = 'ppv_from_custom'::text AND p.voided_by_id IS NULL AND c.deleted_at IS NULL ORDER BY c.number LIMIT 1) ppv ON i.type = 'CUS'::text LEFT JOIN LATERAL ( SELECT array_agg(DISTINCT a.value_raw ORDER BY a.value_raw) AS aliases FROM aliases a WHERE a.model_id = i.model_id AND a.item_id = i.id AND (a.kind = ANY (ARRAY['legacy_id'::text, 'merged_id'::text, 'vault_album'::text]))) al ON true LEFT JOIN LATERAL ( SELECT d.order_id, d.delivered_at, o.name_in_media FROM custom_order_deliveries d JOIN custom_orders o ON o.model_id = d.model_id AND o.id = d.order_id WHERE d.model_id = i.model_id AND d.item_id = i.id AND NOT (EXISTS ( SELECT 1 FROM custom_order_deliveries r WHERE r.retracts_id = d.id)) ORDER BY d.delivered_at, d.id LIMIT 1) cd ON i.type = 'CUS'::text LEFT JOIN LATERAL ( SELECT d.order_code, d.delivered_at FROM hub_order_deliveries d WHERE d.model_id = i.model_id AND d.item_id = i.id AND d.retracts_id IS NULL AND NOT (EXISTS ( SELECT 1 FROM hub_order_deliveries r WHERE r.retracts_id = d.id)) ORDER BY d.delivered_at, d.id LIMIT 1) hd ON i.type = 'CUS'::text WHERE i.deleted_at IS NULL`);

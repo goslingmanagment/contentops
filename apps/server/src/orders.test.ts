@@ -17,8 +17,10 @@ import {
 
 /**
  * Custom orders on the server (PLAN 4б, SPEC §5, §8.2, schema §9.4): parts, deliveries,
- * retractions, revisions, closing and «снят», overdue by the source date, the field a person
- * edited last, «подтверждено агентом», and the manager's whole path through an order.
+ * retractions, revisions, closing and «снят», overdue by the source date, and the whole path
+ * through an order. Since package N they are the archive (the home of an order is Hub): since
+ * 04.12.2026 only the owner writes them (audit of the launch of Ari, W1-3), a manager and an
+ * agent read them.
  */
 
 let server: TestServer
@@ -92,7 +94,7 @@ function post(url: string, send: Send = {}) {
   return call(server.app, {
     method: 'POST',
     url: `/api/v1/lora${url}`,
-    as: send.as ?? diana,
+    as: send.as ?? owner,
     key: send.key ?? newKey(),
     body: send.body,
     ...(send.ifMatch === undefined ? {} : { ifMatch: send.ifMatch }),
@@ -119,7 +121,7 @@ async function createOrder(
     buyer: string | null
     duration_raw: string
   }> = {},
-  as = diana,
+  as = owner,
 ): Promise<Order> {
   return ok(
     await post('/orders', {
@@ -163,7 +165,7 @@ async function custom(files: { videos?: 0 | 1; photos?: number; arrivedAt?: stri
   return item.id
 }
 
-function link(order: Order, item: string, body: Record<string, unknown> = {}, as = diana) {
+function link(order: Order, item: string, body: Record<string, unknown> = {}, as = owner) {
   return post(`/orders/${order.id}/deliveries`, { as, body: { item_id: item, ...body } })
 }
 
@@ -179,7 +181,7 @@ describe('creating an order', () => {
       wants_video: true,
       duration: { raw: '12-15 минут', min_s: 720, max_s: 900 },
       card: { ref: expect.stringMatching(/^tg:2627984998\/12\/\d+$/) },
-      created_by: { type: 'person', name: 'Диана' },
+      created_by: { type: 'person', name: 'Дмитрий' },
     })
     expect(order.card.text).toContain('вся в красном')
     expect(order.parts).toEqual([expect.objectContaining({ kind: 'video', complete: false })])
@@ -284,7 +286,7 @@ describe('parts (SPEC §8.2, schema §9.4)', () => {
     const whole = await ok(
       await post(`/orders/${order.id}/parts/video`, { body: { complete: true } }),
     )
-    expect(whole.parts[0]).toMatchObject({ complete: true, completed_by: { name: 'Диана' } })
+    expect(whole.parts[0]).toMatchObject({ complete: true, completed_by: { name: 'Дмитрий' } })
     expect(whole.state).toBe('delivered')
   })
 
@@ -335,7 +337,7 @@ describe('deliveries, revisions, closing (SPEC §5)', () => {
     expect(retracted.parts[0]).toMatchObject({ delivered: 0, complete: false })
     expect(retracted.deliveries[0]?.retracted).toMatchObject({
       reason: 'это другой заказ',
-      by: { name: 'Диана' },
+      by: { name: 'Дмитрий' },
     })
     const { rows } = await server.db.execute<{ n: number }>(sql`
       SELECT count(*)::int AS n FROM custom_order_deliveries WHERE retracts_id = ${delivery.id}::uuid`)
@@ -427,13 +429,13 @@ describe('deliveries, revisions, closing (SPEC §5)', () => {
     const noReason = await post(`/orders/${order.id}:cancel`, { body: { reason: ' ' } })
     expect(noReason.statusCode).toBe(400)
     const cancelled = await ok(
-      await post(`/orders/${order.id}:cancel`, { as: agent, body: { reason: 'отказ фана' } }),
+      await post(`/orders/${order.id}:cancel`, { body: { reason: 'отказ фана' } }),
     )
     expect(cancelled).toMatchObject({
       state: 'cancelled',
       overdue_days: null,
       status: { word: 'снят', detail: 'отказ фана' },
-      cancelled: { reason: 'отказ фана', by: { type: 'agent', name: 'Агент заказов' } },
+      cancelled: { reason: 'отказ фана', by: { type: 'person' } },
     })
     expect((await post(`/orders/${order.id}:close`)).json().code).toBe('order_closed')
     const list = OrderListSchema.parse(
@@ -519,121 +521,47 @@ describe('overdue by the source date (SPEC §8.2)', () => {
   })
 })
 
-describe('agents (SPEC §8.2, §11.1)', () => {
-  it('an agent does not overwrite a field a person edited last', async () => {
-    const order = await createOrder({ brief: 'поле человека', buyer: null }, agent)
-    expect(order.created_by).toMatchObject({ type: 'agent' })
-    const noVersion = await call(server.app, {
-      method: 'PATCH',
-      url: `/api/v1/lora/orders/${order.id}`,
-      as: diana,
-      key: newKey(),
-      body: { deadline: '2026-12-01' },
-    })
-    expect(noVersion.statusCode).toBe(428)
-    const edited = await ok(
-      await call(server.app, {
-        method: 'PATCH',
-        url: `/api/v1/lora/orders/${order.id}`,
-        as: diana,
-        key: newKey(),
-        ifMatch: order.version,
-        body: { deadline: '2026-12-01' },
-      }),
-    )
-    expect(edited.deadline).toBe('2026-12-01')
-    const stale = await call(server.app, {
-      method: 'PATCH',
-      url: `/api/v1/lora/orders/${order.id}`,
-      as: agent,
-      key: newKey(),
-      ifMatch: order.version,
-      body: { brief: 'другое' },
-    })
-    expect(stale.statusCode).toBe(412)
-    const refused = await call(server.app, {
-      method: 'PATCH',
-      url: `/api/v1/lora/orders/${order.id}`,
-      as: agent,
-      key: newKey(),
-      ifMatch: edited.version,
-      body: { deadline: '2026-12-05', brief: 'поле агента' },
-    })
-    expect(refused.statusCode).toBe(422)
-    expect(refused.json()).toMatchObject({
-      code: 'edited_by_person',
-      details: { fields: ['deadline'], edited: [{ field: 'deadline', by: 'Диана' }] },
-    })
-    // Its own field and an empty one it may write.
-    const own = await ok(
-      await call(server.app, {
-        method: 'PATCH',
-        url: `/api/v1/lora/orders/${order.id}`,
-        as: agent,
-        key: newKey(),
-        ifMatch: edited.version,
-        body: { brief: 'поле агента', buyer: 'фан №77' },
-      }),
-    )
-    expect(own).toMatchObject({ brief: 'поле агента', buyer: 'фан №77', deadline: '2026-12-01' })
-  })
-
-  it('an agent confirms an ambiguous link: «подтверждено агентом» on the order and in the journal', async () => {
-    const order = await createOrder({ brief: 'спорная привязка' }, agent)
-    const linked = await ok(
-      await link(
-        order,
-        await custom({ videos: 1 }),
+describe('the archive takes writes from the owner only (audit 03.12.2026, W1-3)', () => {
+  it('a manager and an agent are refused every write; the owner is not', async () => {
+    const order = await createOrder({ brief: 'архив' })
+    const item = await custom({ videos: 1 })
+    const writes: [string, string, unknown][] = [
+      ['POST', '/orders', { message_url: cardLink(), brief: 'новый', wants_video: true }],
+      ['PATCH', `/orders/${order.id}`, { deadline: '2026-12-01' }],
+      ['POST', `/orders/${order.id}/parts/video`, { complete: true }],
+      ['POST', `/orders/${order.id}/deliveries`, { item_id: item }],
+      ['POST', `/orders/${order.id}/revisions`, { text: 'правка', message_url: null }],
+      [
+        'POST',
+        `/orders/${order.id}/messages`,
         {
-          matched: ['ответ на карточку', '15:00 ≈ 15 мин'],
-          evidence: ['https://t.me/c/2627984998/12/5555'],
-          confirmed: true,
-          message_url: 'https://t.me/c/2627984998/12/5555',
+          message_url: 'https://t.me/c/2627984998/12/5556',
+          kind: 'confirmation',
+          at: new Date().toISOString(),
+          author: 'Лора',
+          excerpt: 'готово',
         },
-        agent,
-      ),
-      201,
-    )
-    expect(linked.deliveries[0]).toMatchObject({
-      matched: ['ответ на карточку', '15:00 ≈ 15 мин'],
-      evidence: ['tg:2627984998/12/5555'],
-      linked_by: { type: 'agent' },
-      confirmed_by: { type: 'agent', name: 'Агент заказов' },
-    })
-    const journal = await call(server.app, {
-      method: 'GET',
-      url: `/api/v1/lora/journal?order=${order.id}&actor_type=agent`,
-      as: owner,
-    })
-    const events = journal.json().items as { action: string; changes: unknown }[]
-    expect(events.map((event) => event.action)).toEqual(['orders.linkDelivery', 'orders.create'])
-    expect(JSON.stringify(events[0]?.changes)).toContain('агентом')
-    // A key is required from an agent; the same key replays the same answer.
-    const key = newKey()
-    const first = await post(`/orders/${order.id}/messages`, {
-      as: agent,
-      key,
-      body: {
-        message_url: 'https://t.me/c/2627984998/12/5556',
-        kind: 'confirmation',
-        at: new Date().toISOString(),
-        author: 'Лора',
-        excerpt: 'готово',
-      },
-    })
-    const repeat = await post(`/orders/${order.id}/messages`, {
-      as: agent,
-      key,
-      body: {
-        message_url: 'https://t.me/c/2627984998/12/5556',
-        kind: 'confirmation',
-        at: first.json().messages.at(-1).at,
-        author: 'Лора',
-        excerpt: 'готово',
-      },
-    })
-    expect(first.statusCode).toBe(201)
-    expect([201, 409]).toContain(repeat.statusCode)
+      ],
+      ['POST', `/orders/${order.id}:close`, undefined],
+      ['POST', `/orders/${order.id}:cancel`, { reason: 'отказ фана' }],
+    ]
+    for (const as of [diana, agent]) {
+      for (const [method, url, body] of writes) {
+        const response = await call(server.app, {
+          method: method as 'POST' | 'PATCH',
+          url: `/api/v1/lora${url}`,
+          as,
+          key: newKey(),
+          ifMatch: order.version,
+          body,
+        })
+        expect(response.statusCode, `${method} ${url}`).toBe(403)
+        expect(response.json()).toMatchObject({ code: 'forbidden' })
+      }
+    }
+    // The manager reads it as before; the owner changes it.
+    expect((await getOrder(order.id, diana)).state).toBe('waiting')
+    expect((await ok(await link(order, item), 201)).state).toBe('delivered')
   })
 })
 

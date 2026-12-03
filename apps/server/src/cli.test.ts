@@ -173,20 +173,15 @@ describe('contentops for the routine customs-daily (SPEC §8.2)', () => {
     card_text: null,
   }
 
-  it('finds no order, creates it, finds it by the link; a second create is exit 1', async () => {
-    const missing = await contentops(
-      secret,
-      'orders',
-      'find',
-      '--model',
-      'lora',
-      '--tg',
-      card,
-      '--json',
-    )
+  // The home of an order is Hub (package N): the archive of ContentOps' orders is read, and only
+  // the owner writes it (audit 03.12.2026, W1-3) — the routine's create is refused, never stored.
+  it('finds no order; its create is refused, and nothing is made', async () => {
+    const find = ['orders', 'find', '--model', 'lora', '--tg', card, '--json']
+    const missing = await contentops(secret, ...find)
     expect(missing.code).toBe(1)
     expect(JSON.parse(missing.out)).toMatchObject({ code: 'not_found' })
-    const create = [
+    const created = await contentops(
+      secret,
       'orders',
       'create',
       '--model',
@@ -194,32 +189,9 @@ describe('contentops for the routine customs-daily (SPEC §8.2)', () => {
       '--body',
       JSON.stringify(fields),
       '--json',
-    ]
-    const created = await contentops(secret, ...create)
-    expect(created.code).toBe(0)
-    const order = JSON.parse(created.out)
-    expect(order).toMatchObject({
-      id: 'tg-2627984998-12-31337',
-      state: 'waiting',
-      created_by: { type: 'agent' },
-    })
-    const found = await contentops(
-      secret,
-      'orders',
-      'find',
-      '--model',
-      'lora',
-      '--tg',
-      card,
-      '--json',
     )
-    expect(found.code).toBe(0)
-    expect(JSON.parse(found.out).id).toBe(order.id)
-    const again = await contentops(secret, ...create)
-    expect(again.code).toBe(1)
-    expect(JSON.parse(again.out)).toMatchObject({
-      code: 'order_exists',
-      details: { order: order.id },
-    })
+    expect(created.code).toBe(2)
+    expect(JSON.parse(created.out)).toMatchObject({ code: 'forbidden' })
+    expect((await contentops(secret, ...find)).code).toBe(1)
   })
 })

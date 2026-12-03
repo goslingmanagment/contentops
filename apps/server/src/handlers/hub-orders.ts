@@ -5,6 +5,7 @@ import { requireActor } from '../commands'
 import type { RequestContext } from '../context'
 import { ApiProblem } from '../errors'
 import type { HandlerRegistry } from '../handlers'
+import { freshHubOrder } from '../hub-orders/fresh'
 import { stepOnce } from '../hub-orders/step-once'
 import { grantOf, personRead, sendHubStep, storeHubOrder } from '../hub-orders/steps'
 import { type HubOrderContext, hubOrderList, hubOrderView } from '../hub-orders/view'
@@ -31,6 +32,7 @@ export function hubOrderHandlers({
   secrets,
   personDoor,
   hubModelMap,
+  hubOrdersClient,
 }: Services): HandlerRegistry {
   // A registry built without services (the route tests) has no secrets: nothing configured.
   const configured = secrets?.hub === true
@@ -68,7 +70,12 @@ export function hubOrderHandlers({
     hubOrders: {
       list: async ({ ctx }) => hubOrderList(db, await context(db, ctx), { configured }),
 
-      get: async ({ params, ctx }) => hubOrderView(db, await context(db, ctx), codeOf(params.code)),
+      get: async ({ params, ctx }) => {
+        const code = codeOf(params.code)
+        // An order recorded after the last read (a link from Hub's board): asked by its code.
+        await freshHubOrder(db, hubOrdersClient, modelOf(ctx.model), code)
+        return hubOrderView(db, await context(db, ctx), code)
+      },
 
       refresh: ({ ctx }) =>
         command({ ctx, body: null }, async (tx) => {
@@ -112,13 +119,17 @@ export function hubOrderHandlers({
         )
       },
 
-      linkDelivery: ({ params, body, ctx }) =>
-        command({ ctx, body }, async (tx, actor) => {
-          const code = codeOf(params.code)
-          const model = modelOf(ctx.model)
+      linkDelivery: async ({ params, body, ctx }) => {
+        const code = codeOf(params.code)
+        const model = modelOf(ctx.model)
+        // An order recorded a minute ago is not in the last read yet: asked of Hub by its code
+        // first, outside the transaction (the read is every 5 minutes).
+        await freshHubOrder(db, hubOrdersClient, model, code)
+        return command({ ctx, body }, async (tx, actor) => {
           await linkHubDelivery(tx, model, code, body, actor, ctx.requestId)
           return hubOrderView(tx, await context(tx, ctx), code)
-        }),
+        })
+      },
 
       retractDelivery: ({ params, body, ctx }) =>
         command({ ctx, body }, async (tx) => {

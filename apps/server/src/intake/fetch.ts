@@ -25,6 +25,7 @@ import { stagingState } from '../originals/hold'
 import { belowStop, readHostSpace, type SpaceOptions } from '../space'
 import { raiseCustomCopies } from './custom-copies'
 import { recordChangedRevision } from './discover'
+import { settleGroups } from './group-state'
 import { mediaKindOf } from './grouping'
 import { scanFailure } from './scan'
 import { type SourceFactory, sourceById } from './source-client'
@@ -518,13 +519,14 @@ export async function resolveAlias(
   copy?: { decidedBy: string },
 ): Promise<void> {
   const decidedBy = twin?.decidedBy ?? copy?.decidedBy ?? null
-  await tx.execute(sql`
+  const { rows: resolved } = await tx.execute<{ group_id: string }>(sql`
     UPDATE inbox_drafts
        SET state = 'resolved', outcome = 'alias', duplicate_of_version_id = ${dup.version_id}::uuid,
            applied_item_id = ${dup.item_id}::uuid, applied_version_id = ${dup.version_id}::uuid,
            decided_at = now(), decided_by = ${decidedBy}::uuid, blocked_reason = NULL,
            updated_at = now(), row_version = row_version + 1
-     WHERE model_id = ${modelId}::uuid AND id = ${draftId}::uuid`)
+     WHERE model_id = ${modelId}::uuid AND id = ${draftId}::uuid
+    RETURNING group_id`)
   if (!copy) {
     await tx.execute(sql`
       INSERT INTO inbox_draft_candidates (model_id, draft_id, kind, item_id, version_id, signals, chosen, chosen_at)
@@ -542,6 +544,8 @@ export async function resolveAlias(
   }
   // A twin is placed with its group: «Принять» materializes the claims of every draft of it.
   if (twin) return
+  // The last open file of its group: nothing is left to decide there.
+  await settleGroups(tx, modelId, [resolved[0]?.group_id])
   const { rows } = await tx.execute<{ label: string }>(sql`
     SELECT public_item_id(type, number) AS label FROM content_items
      WHERE model_id = ${modelId}::uuid AND id = ${dup.item_id}::uuid`)

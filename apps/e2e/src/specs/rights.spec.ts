@@ -210,7 +210,8 @@ test.describe('«Только чтение» на Лоре', () => {
 
   test('sees an order without its buyer, texts or any action', async ({ reader }) => {
     const run = Date.now() % 1_000_000_000
-    const km = await apiAs('km')
+    // The archive of orders takes writes from the owner only (audit 03.12.2026, W1-3).
+    const km = await apiAs('owner')
     const order = await km.post<{ id: string }>('/api/v1/lora/orders', {
       message_url: `https://t.me/c/2627984998/12/${run}`,
       card_text: `📌 Кастом «чтение ${run}»`,
@@ -258,6 +259,12 @@ test.describe('«Только чтение» на Лоре', () => {
       brief: 'чужой заказ',
     })
     expect(create).toEqual({ status: 403, code: 'forbidden' })
+    // …and a manager's: orders are made and moved in Hub now.
+    expect(
+      await commandAs('km', 'POST', `/api/v1/lora/orders/${order.id}:cancel`, {
+        reason: 'чужое решение',
+      }),
+    ).toEqual({ status: 403, code: 'forbidden' })
   })
 
   test('the server refuses the reader’s promo commands: add, prepare, «Передано»', async () => {

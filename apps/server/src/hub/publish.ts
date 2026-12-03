@@ -940,8 +940,34 @@ interface PublishedRow extends Record<string, unknown> {
   hub_status_at: string | null
   hub_files: HubFile[]
   hub_sent_by: string | null
+  hub_status_reason: string | null
   platform_post_ref: string | null
   vault_album_ref: string | null
+}
+
+/** Groups of Hub's reason of a vault album whose files the album does not hold. */
+const NOT_HELD = ['files_failed', 'files_too_big', 'files_not_tried', 'files_missing']
+/** …and whose files it may hold: an upload whose answer was lost, a file not ready yet. */
+const MAYBE_HELD = ['files_unknown', 'files_not_ready']
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * What Hub's reason of a published vault album says of a file (Hub's
+ * `publications-vault-album-reason.ts`: `files_failed:<n>/<all>:<name>=<why>,…;files_unknown:…`):
+ * `out` — the album went without it, `maybe` — it may be there, `null` — nothing, it is there.
+ * A file is found by its own name between the group's separators, never parsed out of the text.
+ */
+export function albumFileState(reason: string | null, name: string): 'out' | 'maybe' | null {
+  if (!reason) return null
+  const listed = new RegExp(`[:,]${escapeRegExp(name)}(?:=|,|$)`)
+  for (const part of reason.split(';')) {
+    const group = part.slice(0, part.indexOf(':'))
+    if (!listed.test(part)) continue
+    if (NOT_HELD.includes(group)) return 'out'
+    if (MAYBE_HELD.includes(group)) return 'maybe'
+  }
+  return null
 }
 
 /**
@@ -953,7 +979,7 @@ export async function linkPublished(tx: Tx, page: Page, onlyRow?: string): Promi
   const { rows } = await tx.execute<PublishedRow>(sql`
     SELECT r.id, r.item_id, i.type AS item_type, r.surface_id, r.manifest_id, r.slot_at::text,
            r.hub_publication_id::text, r.hub_kind, r.hub_status_at::text, r.hub_files,
-           r.hub_sent_by, r.platform_post_ref, r.vault_album_ref
+           r.hub_sent_by, r.hub_status_reason, r.platform_post_ref, r.vault_album_ref
       FROM posting_plan_rows r
       LEFT JOIN content_items i ON i.model_id = r.model_id AND i.id = r.item_id
      WHERE r.model_id = ${page.modelId}::uuid AND r.account_id = ${page.accountId}::uuid
@@ -1045,14 +1071,19 @@ async function linkRow(tx: Tx, page: Page, row: PublishedRow): Promise<boolean> 
       RETURNING id`)
     placementId = inserted[0]?.id as string
     changed = true
-    // The files of the row, exact: they went out through the publication.
+    // The files of the row, exact: they went out through the publication. An album Hub
+    // published without some of its files says which (its reason): those are not placed, and
+    // the ones it is not sure of are candidates.
     const versions = row.hub_files.filter((file) => file.role === 'media')
     for (const [index, file] of versions.entries()) {
+      const state = row.vault_album_ref ? albumFileState(row.hub_status_reason, file.name) : null
+      if (state === 'out') continue
       await tx.execute(sql`
         INSERT INTO placement_assets (model_id, placement_id, asset_id, asset_version_id, position,
                                       match_strength, matched_media_ref, bound_by)
         SELECT ${page.modelId}::uuid, ${placementId}::uuid, v.asset_id, v.id, ${index + 1},
-               'exact', ${file.vault_media_ref}, ${row.hub_sent_by}::uuid
+               ${state === 'maybe' ? 'candidate' : 'exact'}, ${file.vault_media_ref},
+               ${row.hub_sent_by}::uuid
           FROM asset_versions v
          WHERE v.model_id = ${page.modelId}::uuid AND v.id = ${file.version_id}::uuid
         ON CONFLICT DO NOTHING`)

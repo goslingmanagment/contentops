@@ -6,11 +6,13 @@ import { checkVersion, isUuid } from '../commands'
 import type { Actor, ModelScope, RequestContext } from '../context'
 import { ApiProblem } from '../errors'
 import type { HandlerRegistry } from '../handlers'
+import { freshHubOrder } from '../hub-orders/fresh'
 import { lockOpenDrafts, rejectGroup, reopenGroup } from '../intake/accept'
 import {
   answerType,
   chooseOrder,
   decide,
+  HUB_CODE,
   mergeGroups,
   retryGroup,
   splitGroup,
@@ -127,6 +129,12 @@ async function writeFields(
 
 export function inboxHandlers(services: Services): HandlerRegistry {
   const { db, command } = services
+  /** A hub order chosen for a custom, recorded after the last read: asked of Hub by its code. */
+  const freshOrder = async (ctx: RequestContext, address: string | null | undefined) => {
+    if (address && HUB_CODE.test(address)) {
+      await freshHubOrder(db, services.hubOrdersClient, modelOf(ctx), address)
+    }
+  }
   return {
     inbox: {
       list: ({ query, ctx }) =>
@@ -137,8 +145,9 @@ export function inboxHandlers(services: Services): HandlerRegistry {
 
       get: ({ params, ctx }) => inboxGroup(db, modelOf(ctx), groupId(params.group)),
 
-      update: ({ params, body, ctx }) =>
-        command({ ctx, body }, async (tx, actor) => {
+      update: async ({ params, body, ctx }) => {
+        await freshOrder(ctx, body.order_id)
+        return command({ ctx, body }, async (tx, actor) => {
           const model = modelOf(ctx)
           const id = groupId(params.group)
           const group = await lockGroup(tx, model.id, id)
@@ -168,7 +177,8 @@ export function inboxHandlers(services: Services): HandlerRegistry {
             await acceptAnswered(tx, model, actor, [id])
           }
           return inboxGroup(tx, model, id)
-        }),
+        })
+      },
 
       files: ({ params, body, ctx }) =>
         command({ ctx, body }, async (tx) => {
@@ -290,8 +300,9 @@ export function inboxHandlers(services: Services): HandlerRegistry {
           return inboxGroup(tx, model, created)
         }),
 
-      decide: ({ params, body, ctx }) =>
-        command({ ctx, body }, async (tx, actor) => {
+      decide: async ({ params, body, ctx }) => {
+        if (body.decision === 'which_order') await freshOrder(ctx, body.order_id)
+        return command({ ctx, body }, async (tx, actor) => {
           const model = modelOf(ctx)
           const id = groupId(params.group)
           await decide(tx, model, actor, id, body)
@@ -304,7 +315,8 @@ export function inboxHandlers(services: Services): HandlerRegistry {
           })
           await acceptAnswered(tx, model, actor, [id])
           return inboxGroup(tx, model, id)
-        }),
+        })
+      },
 
       download: ({ params, ctx }) =>
         command({ ctx, body: null }, async (tx) => {

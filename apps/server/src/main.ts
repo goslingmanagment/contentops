@@ -171,6 +171,8 @@ async function runWeb(config: Config, logger: Logger): Promise<void> {
     ...(hubAgentKeys ? { hubAgentKeys } : {}),
     // «Съёмка» reads and moves orders AS THE SIGNED-IN PERSON: Hub's person's door, with the sign-in key.
     personDoor: personDoorOf(config),
+    // A `K-<n>` recorded after the last read of Hub's orders is asked of Hub by its code.
+    hubOrdersClient: envHubOrdersClient(config),
   })
   app.addHook('onClose', () => pool.end())
   onStop(logger, () => app.close())

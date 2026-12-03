@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { albumFileState } from './publish'
 import { type AgentSendRow, agentDraftRefusal, agentSendRefusal } from './publish-rules'
 
 /**
@@ -106,5 +107,23 @@ describe('agentDraftRefusal', () => {
     ).toBe('paid')
     expect(agentDraftRefusal('subscriber_post', draft('story'))).toBe('kind')
     expect(agentDraftRefusal('subscriber_post', draft('fyp_post'))).toBe('changed')
+  })
+})
+
+describe('a vault album Hub published without some of its files (audit 03.12.2026, W2-1)', () => {
+  // Hub's own words (`publications-vault-album-reason.ts`): groups by `;`, names by `,`.
+  const reason =
+    'files_failed:2/5:IMG_1.jpg=upload_create:fansly_http_400,IMG_2.jpg=upload_part_unknown;' +
+    'files_unknown:1/5:IMG_3.jpg=upload_status;files_too_big:1:IMG_4.mov'
+
+  it('the files it went without are out, the ones it may hold are maybe, the rest are there', () => {
+    expect(albumFileState(reason, 'IMG_1.jpg')).toBe('out')
+    expect(albumFileState(reason, 'IMG_2.jpg')).toBe('out')
+    expect(albumFileState(reason, 'IMG_3.jpg')).toBe('maybe')
+    expect(albumFileState(reason, 'IMG_4.mov')).toBe('out')
+    // A name inside another one is not it.
+    expect(albumFileState(reason, 'MG_1.jpg')).toBeNull()
+    expect(albumFileState(reason, 'IMG_5.jpg')).toBeNull()
+    expect(albumFileState(null, 'IMG_1.jpg')).toBeNull()
   })
 })

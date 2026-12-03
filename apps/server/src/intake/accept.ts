@@ -19,6 +19,7 @@ import { lockBlobForReference } from '../media/storage-ops'
 import { completeRevision, deliveryMessageAt, markDeliveredParts } from '../orders/writes'
 import { raiseCustomCopies } from './custom-copies'
 import { aliasOpenDuplicates, resolveAlias } from './fetch'
+import { settleGroups } from './group-state'
 import { type ExportRole, exportRoleOf, type PackNumber } from './grouping'
 import { appendRefusal, newObjectRefusal } from './refusal'
 import { fillShotOn, shotOnOfDrafts } from './shot-date'
@@ -1160,7 +1161,14 @@ export async function acceptGroup(
   return {
     item_id: publicId,
     how,
-    next_step: fix ? 'Закрыть заказ' : target ? null : nextStep(item.type),
+    // The archive of orders is the owner's to change (access.ts): nobody else is offered to close.
+    next_step: fix
+      ? actor.role === 'owner'
+        ? 'Закрыть заказ'
+        : null
+      : target
+        ? null
+        : nextStep(item.type),
   }
 }
 
@@ -1181,6 +1189,7 @@ export async function rejectGroup(
            rejected_at = now(), decided_at = now(), decided_by = ${actor.id}::uuid,
            blocked_reason = NULL, updated_at = now(), row_version = row_version + 1
      WHERE model_id = ${model.id}::uuid AND id = ANY (${sql.param(drafts.map((draft) => draft.id))}::uuid[])`)
+  await settleGroups(tx, model.id, [groupId])
   return drafts.length
 }
 
@@ -1198,5 +1207,6 @@ export async function reopenGroup(tx: Tx, model: ModelScope, groupId: string): P
        AND state = 'resolved' AND outcome = 'rejected'
     RETURNING id`)
   if (rows.length === 0) throw new ApiProblem('case_resolved', 'Возвращать нечего')
+  await settleGroups(tx, model.id, [groupId])
   return rows.length
 }

@@ -2,6 +2,7 @@ import type { Db } from '@contentops/db'
 import type { PersonDoor } from '@contentops/hub'
 import type { HubSigninService } from './auth/hub-signin'
 import type { RunCommand } from './commands'
+import type { HubOrdersClientFactory } from './hub-orders/work'
 import type { BlobStore } from './media/storage'
 import type { SpaceOptions } from './space'
 
@@ -39,4 +40,9 @@ export interface Services {
   personDoor?: PersonDoor | null
   /** Hub's model slug → ContentOps' model code where they differ (`HUB_MODEL_MAP`: `test=smoke`). */
   hubModelMap?: Record<string, string>
+  /**
+   * ContentOps' agent key in Hub (`HUB_API_KEY`), as the work `hub_orders` reads with it: a `K-<n>`
+   * recorded after the last read is asked of Hub by its code (`hub-orders/fresh.ts`).
+   */
+  hubOrdersClient?: HubOrdersClientFactory
 }

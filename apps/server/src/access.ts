@@ -60,6 +60,20 @@ const ROUTE_ACCESS: Record<string, Access> = {
   'publications.switches': 'staff',
   'stats.screen': 'staff',
   'stats.media': 'staff',
+  // Заказы кастомов живут в Hub с пакета N: архив ContentOps до Hub только читается, новый заказ —
+  // на доске Hub, сдача — в «Съёмке». Историю правит один владелец: запись КМ или агента сюда
+  // Hub не увидел бы никогда.
+  'orders.create': 'owner',
+  'orders.update': 'owner',
+  'orders.markPart': 'owner',
+  'orders.addRevision': 'owner',
+  'orders.completeRevision': 'owner',
+  'orders.reopenRevision': 'owner',
+  'orders.linkDelivery': 'owner',
+  'orders.retractDelivery': 'owner',
+  'orders.addMessage': 'owner',
+  'orders.close': 'owner',
+  'orders.cancel': 'owner',
 }
 
 export function accessOf(key: string, route: Route): Access | 'model' {

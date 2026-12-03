@@ -56,8 +56,10 @@ export function useHubOrderActions() {
         toast.show({ message: undo ? 'Отменено' : `${item} привязан к заказу` })
         return
       }
+      // Часть целиком решают длина роликов против карточки или шаг «Снято» в Hub (сервер).
+      const partial = file.complete ? '' : ' — не вся часть: остальное отметьте шагом «Снято»'
       toast.show({
-        message: `${item} привязан к заказу`,
+        message: `${item} привязан к заказу${partial}`,
         action: {
           label: 'Отменить',
           onSelect: () => unlink.start({ order: next, file, reason: 'отменено сразу', undo: true }),

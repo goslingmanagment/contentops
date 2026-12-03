@@ -4,6 +4,7 @@ import type { PersonDoor } from '@contentops/hub'
 import type { InjectOptions, LightMyRequestResponse } from 'fastify'
 import type { HubAgentKeyService } from '../auth/hub-agent-keys'
 import type { HubSigninSetup } from '../auth/hub-signin'
+import type { HubOrdersClientFactory } from '../hub-orders/work'
 import { createLogger } from '../logger'
 import type { BlobStore } from '../media/storage'
 import { tempStore } from '../media/testing'
@@ -67,6 +68,8 @@ export async function testServer(
     hubSignin?: HubSigninSetup
     hubAgentKeys?: HubAgentKeyService
     personDoor?: PersonDoor
+    /** The agent's client of Hub's orders: a fresh `K-<n>` is asked by its code. */
+    hubOrdersClient?: HubOrdersClientFactory
     /** The host share of the PC's lists for the originals. */
     originalsHostDir?: string
   } = {},
@@ -87,6 +90,7 @@ export async function testServer(
     ...(options.hubSignin ? { hubSignin: options.hubSignin } : {}),
     ...(options.hubAgentKeys ? { hubAgentKeys: options.hubAgentKeys } : {}),
     ...(options.personDoor ? { personDoor: options.personDoor } : {}),
+    ...(options.hubOrdersClient ? { hubOrdersClient: options.hubOrdersClient } : {}),
     ...(options.originalsHostDir ? { originalsHostDir: options.originalsHostDir } : {}),
   })
   await app.ready()

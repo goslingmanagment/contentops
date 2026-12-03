@@ -14,11 +14,13 @@ import { DEFAULT_PAGE_LIMIT } from '@contentops/contracts/domain/pagination'
 import { formatDayMonth } from '@contentops/contracts/format'
 import { orderTitleOf } from '@contentops/contracts/order-card'
 import type { Queryable, values } from '@contentops/db'
+import type { HubCustomOrder } from '@contentops/hub'
 import { sql } from 'drizzle-orm'
 import { renditionUrl, thumbRatio } from '../catalog/entries'
 import { handleSql } from '../catalog/ids'
 import { instant, instantOrNull } from '../commands'
 import { ApiProblem } from '../errors'
+import { readHubOrders } from '../hub-orders/view'
 import { openDisputeCount } from '../legacy/review'
 import { mediaPreviews } from '../media/previews'
 import { frameChoices } from './frames'
@@ -125,6 +127,8 @@ interface DraftRow extends Record<string, unknown> {
   fetch_total: string | null
   /** The source's answer when the last fetch gave up (attempts spent); null otherwise. */
   fetch_failed: string | null
+  /** The error of the media work that gave up before the draft was ready; null otherwise. */
+  media_failed: string | null
   duplicate_handle: string | null
   target_item_id: string | null
   /** Only of a draft waiting for ◆ «К какому кадру?»: its bytes find similar frames. */
@@ -304,6 +308,7 @@ export function activeState(
     (draft) =>
       draft.error !== null ||
       draft.fetch_failed !== null ||
+      draft.media_failed !== null ||
       draft.blocked_reason === 'master_failed' ||
       draft.blocked_reason === 'source_unavailable',
   )
@@ -324,6 +329,19 @@ export function activeState(
           detail: `источник ответил: ${failed.fetch_failed.replace(/\s+/g, ' ').trim()}`,
         },
         block: 'Файл не скачался',
+      }
+    }
+    // The master or the photo's decode gave up after its attempts with no verdict of its own:
+    // ▲ with the error, «Повторить» runs it again. Before, the file stayed «готовится» for good.
+    if (failed.media_failed !== null && failed.error === null) {
+      const said = failed.media_failed.replace(/\s+/g, ' ').trim()
+      return {
+        state: {
+          kind: 'error',
+          error: 'master_failed',
+          detail: `обработка не удалась: ${said.length > 300 ? `${said.slice(0, 300)}…` : said}`,
+        },
+        block: 'Сначала разберитесь с ошибкой',
       }
     }
     // A broken source kept its bytes as the would-be master: «Принять как есть» (SPEC §9.2).
@@ -651,7 +669,8 @@ const GROUP_COLUMNS = sql`
             JOIN inbox_drafts x ON x.model_id = c.model_id AND x.id = c.draft_id
            WHERE c.model_id = g.model_id AND x.group_id = g.id AND x.state <> 'resolved'
              AND c.kind = 'order' AND c.chosen AND c.chosen_by IS NULL
-             AND c.order_id = g.custom_order_id) AS order_proposed`
+             AND (c.order_id = g.custom_order_id OR c.hub_order_code = g.hub_order_code)
+         ) AS order_proposed`
 
 async function loadGroups(q: Queryable, modelId: string, groupIds: string[]): Promise<GroupRow[]> {
   if (groupIds.length === 0) return []
@@ -675,6 +694,20 @@ const LAST_FETCH = sql`
        AND w.source_revision_id = d.source_revision_id
      ORDER BY w.created_at DESC LIMIT 1
   ) fw ON d.source_revision_id IS NOT NULL AND d.state <> 'resolved'`
+
+/**
+ * The last media work that makes a draft ready — `encode_master` of a video, `derive_image` of
+ * a photo (index `work_operations_draft`) — while the draft is not ready yet.
+ */
+export const LAST_MEDIA = sql`
+  LEFT JOIN LATERAL (
+    SELECT w.state, w.error_text, w.error_code
+      FROM work_operations w
+     WHERE w.model_id = d.model_id AND w.draft_id = d.id
+       AND w.kind IN ('encode_master', 'derive_image')
+     ORDER BY w.created_at DESC LIMIT 1
+  ) mw ON d.state IN ('discovered', 'processing') AND d.source_sha256 IS NOT NULL
+          AND d.master_verified_at IS NULL`
 
 const OPEN_DRAFT = sql`d.state IN ('discovered', 'processing', 'ready')`
 
@@ -708,6 +741,8 @@ async function loadDrafts(
            CASE WHEN fw.state IN ('pending', 'running', 'retry_wait') THEN fw.progress_den END AS fetch_total,
            CASE WHEN d.source_sha256 IS NULL AND fw.state = 'failed'
                 THEN coalesce(fw.error_text, fw.error_code, 'ошибка') END AS fetch_failed,
+           CASE WHEN mw.state = 'failed'
+                THEN coalesce(mw.error_text, mw.error_code, 'ошибка') END AS media_failed,
            dup.handle AS duplicate_handle, d.target_item_id,
            CASE WHEN d.blocked_reason = 'which_frame' THEN encode(d.source_sha256, 'hex') END AS source_hex,
            d.state <> 'resolved' AND EXISTS (
@@ -721,6 +756,7 @@ async function loadDrafts(
       LEFT JOIN content_items ti ON ti.model_id = d.model_id AND ti.id = d.target_item_id
       LEFT JOIN content_items ai ON ai.model_id = d.model_id AND ai.id = d.applied_item_id
       ${LAST_FETCH}
+      ${LAST_MEDIA}
       LEFT JOIN LATERAL (
         SELECT ${handleSql('m')} AS handle
           FROM asset_versions v
@@ -813,6 +849,7 @@ async function loadExtras(
     kind: 'order' | 'similar_photo' | 'similar_video' | 'existing_item'
     score: number | null
     order_id: string | null
+    hub_order_code: string | null
     item_public: string | null
     handle: string | null
     ordinal: number | null
@@ -825,7 +862,7 @@ async function loadExtras(
     revision: string | null
     revision_on: string | null
   }>(sql`
-    SELECT d.group_id, d.id AS draft_id, c.kind, c.score, c.order_id,
+    SELECT d.group_id, d.id AS draft_id, c.kind, c.score, c.order_id, c.hub_order_code,
            public_item_id(i.type, i.number) AS item_public, ${handleSql('m')} AS handle, m.ordinal,
            o.buyer_name AS buyer, o.brief, (o.due_at AT TIME ZONE 'Europe/Moscow')::date::text AS due,
            (o.card_at AT TIME ZONE 'Europe/Moscow')::date::text AS card_on,
@@ -847,6 +884,29 @@ async function loadExtras(
        AND NOT (c.kind = 'similar_video' AND c.chosen)
        AND d.group_id = ANY (${sql.param([...groupIds])}::uuid[]) AND ${OPEN_DRAFT}
      ORDER BY c.score DESC NULLS LAST, c.created_at`)
+  // The hub's orders of the rule (`K-12`) are told by the last read of Hub.
+  const hubOrders = rows.some((row) => row.hub_order_code)
+    ? new Map((await readHubOrders(q, modelId)).orders.map((order) => [order.code, order]))
+    : new Map<string, HubCustomOrder>()
+  for (const row of rows) {
+    if (!row.hub_order_code) continue
+    const order = hubOrders.get(row.hub_order_code)
+    const brief = order ? (order.card.task ?? order.what) : ''
+    row.order_id = row.hub_order_code
+    row.brief = brief
+    // The hub's title of the order («что заказано»), else its code: never a buyer's name.
+    row.buyer = order?.what || row.hub_order_code
+    row.due = order?.deadlineOn ?? null
+    row.card_on = order?.createdAt?.slice(0, 10) ?? null
+  }
+  const titleOf = (row: {
+    hub_order_code: string | null
+    brief: string | null
+    buyer: string | null
+  }) =>
+    row.hub_order_code
+      ? row.buyer || row.hub_order_code
+      : orderTitleOf(row.brief ?? '') || row.buyer || 'Заказ'
   const said = new Set<string>()
   for (const row of rows) {
     const entry: Extras = extras.get(row.group_id) ?? { hints: [], candidates: [] }
@@ -855,11 +915,12 @@ async function loadExtras(
     if (row.by_rule && !said.has(`${row.group_id}:${row.kind}`)) {
       said.add(`${row.group_id}:${row.kind}`)
       if (row.kind === 'order') {
-        const title = orderTitleOf(row.brief ?? '') || row.buyer || 'Заказ'
+        const title = titleOf(row)
         const matched = matchedWords(row.signals).join(' · ')
+        const code = row.hub_order_code ? `${row.hub_order_code} ` : ''
         entry.hints.push({
           kind: 'order_match',
-          text: `Заказ «${title}»${row.card_on ? ` от ${shortDay(row.card_on)}` : ''}: ${matched}`,
+          text: `Заказ ${code}«${title}»${row.card_on ? ` от ${shortDay(row.card_on)}` : ''}: ${matched}`,
         })
       } else if (row.kind === 'existing_item' && row.revision) {
         entry.hints.push({
@@ -893,7 +954,7 @@ async function loadExtras(
     ) {
       entry.candidates.push({
         order_id: row.order_id,
-        title: orderTitleOf(row.brief ?? '') || row.buyer || 'Заказ',
+        title: titleOf(row),
         deadline: row.due,
         excerpt: (row.brief ?? '').slice(0, 140),
         matched: matchedWords(row.signals),
@@ -947,10 +1008,11 @@ async function activeCandidates(q: Queryable, modelId: string): Promise<GroupRow
        AND (g.evidence ->> 'superseded') IS DISTINCT FROM 'true'
        AND (NOT coalesce(g.evidence ? 'legacy', false) OR g.proposed_type IS NULL
             OR EXISTS (
-              SELECT 1 FROM inbox_drafts d ${LAST_FETCH}
+              SELECT 1 FROM inbox_drafts d ${LAST_FETCH} ${LAST_MEDIA}
                WHERE d.model_id = g.model_id AND d.group_id = g.id AND ${OPEN_DRAFT}
                  AND (d.blocked_reason IS NOT NULL OR d.error IS NOT NULL
-                      OR (d.source_sha256 IS NULL AND fw.state = 'failed'))))`)
+                      OR (d.source_sha256 IS NULL AND fw.state = 'failed')
+                      OR mw.state = 'failed')))`)
   return rows
 }
 

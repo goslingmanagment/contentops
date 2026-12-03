@@ -85,14 +85,14 @@ function readError(read: HubOrderRead): string | null {
 }
 
 /** What the card asks for: a video unless it says none, photos when it names how many. */
-function wantsOf(order: HubCustomOrder): { video: boolean; photos: number } {
+export function wantsOf(order: HubCustomOrder): { video: boolean; photos: number } {
   const video = order.card.wantsVideo !== false
   const photos = order.card.wantsPhotos ?? 0
   return !video && photos === 0 ? { video: false, photos: 1 } : { video, photos }
 }
 
 /** Shown in «Заказы»: in production, or a state this release does not know (shown by its word). */
-function inProduction(order: HubCustomOrder): boolean {
+export function inProduction(order: HubCustomOrder): boolean {
   return !isKnownHubState(order.state) || HUB_PRODUCTION_STATES.includes(order.state)
 }
 
@@ -468,6 +468,36 @@ export function deliveryExcerpt(item: string, part: OrderPartKind, files: number
   const count = `${files} ${plural(files, ['файл', 'файла', 'файлов'])}`
   return `ContentOps: ${item} · ${PART_WORD[part]} · ${count}`
 }
+
+/**
+ * A video custom done with its hub order, as «Готов к PPV» asks of an order of the archive
+ * («сдан, правок нет»): a live delivery of the whole video, and the order shot, given or closed in
+ * Hub with no revision open — or gone from the last read of the open orders (given, closed). Never
+ * while Hub's orders were never read: no read is not «done».
+ */
+export async function hubOrderDone(
+  q: Queryable,
+  model: ModelScope,
+  itemUid: string,
+): Promise<boolean> {
+  const { rows } = await q.execute<{ code: string }>(sql`
+    SELECT d.order_code AS code FROM hub_order_deliveries d
+     WHERE d.model_id = ${model.id}::uuid AND d.item_id = ${itemUid}::uuid
+       AND d.retracts_id IS NULL AND d.part = 'video' AND d.complete
+       AND NOT EXISTS (SELECT 1 FROM hub_order_deliveries r
+                        WHERE r.model_id = d.model_id AND r.retracts_id = d.id)
+     ORDER BY d.linked_at DESC, d.id DESC LIMIT 1`)
+  const code = rows[0]?.code
+  if (!code) return false
+  const read = await readHubOrders(q, model.id)
+  if (read.read_at === null) return false
+  const order = read.orders.find((one) => one.code === code)
+  if (!order) return true
+  return DONE_STATES.includes(order.state) && order.openRevisions === 0
+}
+
+/** Hub's states of an order whose parts are all delivered. */
+const DONE_STATES: readonly string[] = ['shot', 'given', 'closed']
 
 /**
  * The hub order a CUS belongs to (package N), for its card: its latest live delivery to a hub

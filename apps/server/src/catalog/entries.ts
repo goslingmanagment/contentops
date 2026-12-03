@@ -54,6 +54,8 @@ interface IndexRow extends Record<string, unknown> {
   order_chat: string | null
   order_topic: string | null
   order_message: string | null
+  /** The hub's order it was delivered to (`K-12`, package N). */
+  hub_order_code: string | null
 }
 
 /** `mass_dm` of the schema is «рассылка» of the contract. */
@@ -135,7 +137,7 @@ function entryOf(row: IndexRow, model: ModelScope): CatalogEntry {
             topic: row.order_topic === null ? null : Number(row.order_topic),
             message: Number(row.order_message),
           })
-        : null,
+        : row.hub_order_code,
     channel: row.promo_channel_code,
     size_bytes: type === 'promo' ? (row.size_bytes ?? 0) : null,
   }
@@ -161,7 +163,7 @@ export async function catalogEntries(
            c.promo_channel_code, c.created_at::text AS created_at,
            (c.delivered_at AT TIME ZONE 'Europe/Moscow')::date::text AS delivered_on,
            co.tg_chat AS order_chat, co.tg_topic::text AS order_topic,
-           co.tg_message_id::text AS order_message
+           co.tg_message_id::text AS order_message, c.hub_order_code
       FROM catalog_index c
       LEFT JOIN custom_orders co ON co.model_id = c.model_id AND co.id = c.order_id
       LEFT JOIN LATERAL (

@@ -163,6 +163,41 @@ describe('кандидат', () => {
     ).toBeNull()
   })
 
+  it('пачка точна только один к одному: пост A+A не строка A+B (аудит 03.12.2026, W2-1)', () => {
+    const second: RowFile = { ...mine, assetId: 'asset-2', versionId: 'version-2' }
+    const exactOf = (versionId: string, assetId: string) => ({
+      strength: 'exact' as const,
+      versionId,
+      assetId,
+      itemId: 'item-1',
+      receiptEntryId: 'e',
+      issuedMs: 1,
+      nameOnly: false,
+    })
+    const both = judgePair(
+      { mains: [mine, second], itemId: 'item-1' },
+      { mains: [video(), video({ attachmentId: 'att-2', mediaRef: 'media-2' })] },
+      new Map([
+        ['att-1', exactOf('version-1', 'asset-1')],
+        ['att-2', exactOf('version-2', 'asset-2')],
+      ]),
+      new Map(),
+      'fansly',
+    )
+    expect(both).toMatchObject({ kind: 'exact', matched: 2 })
+    const twice = judgePair(
+      { mains: [mine, second], itemId: 'item-1' },
+      { mains: [video(), video({ attachmentId: 'att-2', mediaRef: 'media-2' })] },
+      new Map([
+        ['att-1', exactOf('version-1', 'asset-1')],
+        ['att-2', exactOf('version-1', 'asset-1')],
+      ]),
+      new Map(),
+      'fansly',
+    )
+    expect(twice).toMatchObject({ kind: 'partial', matched: 1 })
+  })
+
   it('массово — только Fansly, один вариант, равное число, время и длительность в допуске', () => {
     const base = {
       platform: 'fansly' as const,

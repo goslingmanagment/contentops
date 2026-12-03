@@ -4,6 +4,7 @@ import {
   HubOrderListSchema,
   HubOrderSchema,
 } from '@contentops/contracts/domain/hub-orders'
+import { ItemDetailSchema } from '@contentops/contracts/domain/item'
 import { parseTelegramRef, telegramRefText } from '@contentops/contracts/order-link'
 import type { WorkContext } from '@contentops/db'
 import {
@@ -663,5 +664,75 @@ describe('the hub orders of a model', () => {
     expect(hub.matters.get(perFile)).toBe('closed')
     expect(hub.matters.get('contentops.custom_copy:K-9')).toBe('open')
     expect(hub.titles.get('contentops.custom_copy:K-9')).toMatch(/^Копии кастома K-9 /)
+  })
+})
+
+describe('a custom delivered to a hub order (audit 03.12.2026, W1-3, W2-1)', () => {
+  async function detail(item: string) {
+    const response = await call(server.app, {
+      method: 'GET',
+      url: `/api/v1/lora/i/${item}`,
+      as: owner,
+    })
+    expect(response.statusCode, response.body).toBe(200)
+    return ItemDetailSchema.parse(response.json())
+  }
+
+  it('the video is whole when its clips are as long as the card asks, never by default', async () => {
+    hub.orders.set(
+      'K-20',
+      hubOrder(20, { card: { task: 'два ролика', duration: '10 минут', wantsVideo: true } }),
+    )
+    hub.orders.set('K-21', hubOrder(21, { card: { task: 'без длины', wantsVideo: true } }))
+    await run()
+    // A clip of 5 minutes of «10 минут»: a part, the hub keeps the order at the model.
+    const first = await custom({ video: true })
+    const one = HubOrderSchema.parse((await link('K-20', { item_id: first })).json())
+    expect(one.files.find((file) => file.item_id === first)).toMatchObject({ complete: false })
+    const second = await custom({ video: true })
+    const two = HubOrderSchema.parse((await link('K-20', { item_id: second })).json())
+    expect(two.files.find((file) => file.item_id === second)).toMatchObject({ complete: true })
+    // A card without its length says nothing by itself: «Снято» in Hub says the rest.
+    const third = await custom({ video: true })
+    const none = HubOrderSchema.parse((await link('K-21', { item_id: third })).json())
+    expect(none.files).toEqual([expect.objectContaining({ item_id: third, complete: false })])
+  })
+
+  it('holds its custom, shows its order in the catalog and is ready for a PPV once done', async () => {
+    hub.orders.set('K-22', hubOrder(22))
+    await run()
+    const item = await custom({ video: true })
+    expect((await link('K-22', { item_id: item })).statusCode).toBe(201)
+    const linked = await detail(item)
+    expect(linked.entry).toMatchObject({ order_id: 'K-22', delivered_on: expect.any(String) })
+    // At the model in Hub until the hub hears of the delivery.
+    expect(linked.ready_for_ppv).toBe(false)
+    // A delivery the hub was told of is not deleted from under it.
+    const removed = await call(server.app, {
+      method: 'DELETE',
+      url: `/api/v1/lora/i/${item}`,
+      as: owner,
+      key: newKey(),
+      ifMatch: linked.version,
+      body: { confirm: true },
+    })
+    expect(removed.statusCode).toBe(422)
+    expect(removed.json()).toMatchObject({ code: 'item_in_use' })
+    expect(JSON.stringify(removed.json())).toContain('сдач заказа: 1')
+    // «Снято» in Hub: ready; a revision open there: not; given (gone from the read): ready.
+    await run()
+    expect(hub.orders.get('K-22')?.state).toBe('shot')
+    await run()
+    expect((await detail(item)).ready_for_ppv).toBe(true)
+    hub.orders.set('K-22', {
+      ...(hub.orders.get('K-22') as HubCustomOrder),
+      state: 'revision',
+      openRevisions: 1,
+    })
+    await run()
+    expect((await detail(item)).ready_for_ppv).toBe(false)
+    hub.orders.delete('K-22')
+    await run()
+    expect((await detail(item)).ready_for_ppv).toBe(true)
   })
 })

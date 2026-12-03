@@ -10,6 +10,7 @@ import { sql } from 'drizzle-orm'
 import { readNotContent } from '../legacy/inputs'
 import { channelOf } from '../legacy/promo'
 import { raiseCustomCopies } from './custom-copies'
+import { settleGroups } from './group-state'
 import {
   clusterStart,
   fitsCluster,
@@ -562,10 +563,19 @@ async function ensureDraft(
     group_id: string
     state: string
     path: string | null
+    fetched: boolean
+    blocked_reason: string | null
+    last_fetch: string | null
   }>(sql`
-    SELECT id, group_id, state, path FROM inbox_drafts
-     WHERE model_id = ${source.modelId}::uuid AND source_revision_id = ${revision.id}::uuid
-     FOR UPDATE`)
+    SELECT d.id, d.group_id, d.state, d.path, d.source_sha256 IS NOT NULL AS fetched,
+           d.blocked_reason,
+           (SELECT w.state FROM work_operations w
+             WHERE w.model_id = d.model_id AND w.kind = 'fetch'
+               AND w.source_revision_id = d.source_revision_id
+             ORDER BY w.created_at DESC LIMIT 1) AS last_fetch
+      FROM inbox_drafts d
+     WHERE d.model_id = ${source.modelId}::uuid AND d.source_revision_id = ${revision.id}::uuid
+     FOR UPDATE OF d`)
   const [existing] = rows
   if (existing) {
     const moved = existing.path !== entry.path.raw
@@ -575,6 +585,24 @@ async function ensureDraft(
            SET group_id = ${groupId}::uuid, path = ${entry.path.raw}, updated_at = now(),
                row_version = row_version + 1
          WHERE model_id = ${source.modelId}::uuid AND id = ${existing.id}::uuid`)
+      await settleGroups(tx, source.modelId, [existing.group_id, groupId])
+    }
+    if (cameBack(existing)) {
+      // Gone before its bytes came and seen again (SPEC §6.1): the block lifts and the bytes
+      // are fetched anew. Before, the block stayed, or lifted with no fetch left to run.
+      await tx.execute(sql`
+        UPDATE inbox_drafts
+           SET blocked_reason = NULL, error = NULL, updated_at = now(),
+               row_version = row_version + 1
+         WHERE model_id = ${source.modelId}::uuid AND id = ${existing.id}::uuid`)
+      await enqueueWork(tx, {
+        modelId: source.modelId,
+        kind: 'fetch',
+        workKey: `fetch:${revision.id}:seen-${Date.now()}`,
+        sourceRevisionId: revision.id,
+        draftId: existing.id,
+        priority: 50,
+      })
     }
     return false
   }
@@ -603,7 +631,29 @@ async function ensureDraft(
     RETURNING id`)
   const draftId = inserted.rows[0]?.id
   if (draftId) await queueFetch(tx, source.modelId, draftId, revision.id, entry.size ?? 0)
+  // A new file of a decided group's folder opens the group again.
+  await settleGroups(tx, source.modelId, [groupId])
   return true
+}
+
+/**
+ * An open draft whose bytes never came, its last fetch done without them: the source answered
+ * «нет такого файла» (`vanished`), so the draft is blocked «исходник недоступен», or the block
+ * was lifted when the object was found again. A failed fetch waits for «Повторить»: its source
+ * answered something else, and the scan would repeat that answer on every pass.
+ */
+function cameBack(draft: {
+  state: string
+  fetched: boolean
+  blocked_reason: string | null
+  last_fetch: string | null
+}): boolean {
+  return (
+    draft.state !== 'resolved' &&
+    !draft.fetched &&
+    (draft.blocked_reason === null || draft.blocked_reason === 'source_unavailable') &&
+    draft.last_fetch === 'succeeded'
+  )
 }
 
 /**
