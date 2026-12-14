@@ -8,8 +8,8 @@ import {
   useRecent,
   useTags,
 } from '@/data/catalog'
+import { useHubOrderList } from '@/data/hub-orders'
 import { hubLineOf, useIntegrations } from '@/data/integrations'
-import { useOrderList } from '@/data/orders'
 import { notUploadedByPage } from '../shared/not-uploaded-index'
 import { hubFolderNoteText } from './hub-note'
 import { buildLibraryFolders } from './library-folders'
@@ -24,7 +24,7 @@ export function useLibraryRootData(model: Model) {
   const index = useCatalogIndex(model.code)
   const summaries = usePageSummaries(model.code)
   const recent = useRecent(model.code)
-  const orders = useOrderList(model.code, 'open')
+  const hubOrders = useHubOrderList(model.code)
   const deleted = useDeletedItems(model.code)
   const integrations = useIntegrations()
   const tags = useTags()
@@ -53,7 +53,12 @@ export function useLibraryRootData(model: Model) {
     [index.data, summaries.data, model.accounts],
   )
 
-  const overdueOrders = orders.data?.overdue_count ?? 0
+  // «▲ N заказ просрочен» на папке Кастомов — по заказам Hub: ссылка папки ведёт к ним, а архив
+  // заказов ContentOps до Hub только читается и просрочек больше не набирает.
+  const overdueOrders = useMemo(
+    () => (hubOrders.data?.items ?? []).filter((order) => order.overdue_days !== null).length,
+    [hubOrders.data],
+  )
   const markupReview =
     integrations.data?.some(
       (integration) => integration.kind === 'ai' && integration.state === 'working',

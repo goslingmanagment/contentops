@@ -15,8 +15,6 @@ import { useModelIndexPrefetch } from '@/shell/model/model-scope'
 function SectionRedirect({ model, section }: { model: string; section: SectionKey }) {
   const today = mskDate(useClock().now())
   switch (section) {
-    case 'today':
-      return <Navigate to="/$model/today" params={{ model }} replace />
     case 'waiting':
       return <Navigate to="/$model/waiting" params={{ model }} replace />
     case 'shooting':
@@ -25,10 +23,6 @@ function SectionRedirect({ model, section }: { model: string; section: SectionKe
       return <Navigate to="/$model/inbox" params={{ model }} replace />
     case 'plan':
       return <Navigate to="/$model/plan/$date" params={{ model, date: today }} replace />
-    case 'publications':
-      return <Navigate to="/$model/publications" params={{ model }} replace />
-    case 'stats':
-      return <Navigate to="/$model/stats" params={{ model }} replace />
     case 'journal':
       return <Navigate to="/$model/journal" params={{ model }} replace />
     case 'library':
@@ -53,17 +47,21 @@ export function EntryRedirect() {
   return <SectionRedirect model={model} section={homeOf(session.data, remembered?.section)} />
 }
 
-/** При смене роли или входе другого человека сохранённый раздел может стать недоступен. */
-function homeOf({ person, first_day }: SessionPrincipal, last?: SectionKey): SectionKey {
+/**
+ * При смене роли или входе другого человека сохранённый раздел может стать недоступен. У «Только
+ * кастомы» вход — «Ждут вас»; у остальных — один из четырёх разделов меню, иначе Библиотека.
+ */
+function homeOf({ person }: SessionPrincipal, last?: SectionKey): SectionKey {
   if (person.role === 'customs') return 'waiting'
-  if (first_day) return 'today'
-  if (
-    person.role === 'reader' &&
-    (last === 'inbox' || last === 'publications' || last === 'stats')
-  ) {
-    return 'library'
+  switch (last) {
+    case 'inbox':
+      return person.role === 'reader' ? 'library' : 'inbox'
+    case 'plan':
+    case 'journal':
+      return last
+    default:
+      return 'library'
   }
-  return last ?? 'library'
 }
 
 const modelRouteApi = getRouteApi('/_shell/$model')

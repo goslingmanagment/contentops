@@ -179,6 +179,11 @@ export function PlanDayView({ date }: { date: LocalDate }) {
           setFocusKey(null)
         }}
         onOutsidePlan={outsidePlan ? () => outsidePlan() : null}
+        onPublications={
+          access.canAct
+            ? () => void navigate({ to: '/$model/publications', params: { model: model.code } })
+            : null
+        }
         onReset={() => setSearch({ pages: undefined, by: undefined, show: undefined })}
       />
       <DayTitle

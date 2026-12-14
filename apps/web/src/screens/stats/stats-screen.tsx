@@ -13,6 +13,7 @@ import { EmptyState } from '@contentops/ui/components/state-lines'
 import { cn } from '@contentops/ui/lib/utils'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { type KeyboardEvent, type ReactNode, useMemo, useState } from 'react'
+import { useHref } from '@/app/use-href'
 import { useStatsScreen } from '@/data/stats'
 import { useKeyboardShortcut } from '@/lib/use-keyboard-shortcut'
 import { useMediaQuery } from '@/lib/use-media-query'
@@ -52,6 +53,7 @@ export function StatsScreen() {
   const search = routeApi.useSearch()
   const model = useCurrentModel()
   const navigate = useNavigate()
+  const href = useHref()
   const narrow = useMediaQuery('(max-width: 1319px)')
   const phone = useMediaQuery('(max-width: 639px)')
   const days = (search.days ?? 30) as StatsDays
@@ -97,7 +99,16 @@ export function StatsScreen() {
 
   return (
     <FieldLayout aside={panel}>
-      <FieldHeader title="Статистика" />
+      {/* Экран вне меню (DESIGN §2.4а): в него ведёт «⋯» Библиотеки, крошка — назад к ней. */}
+      <FieldHeader
+        crumbs={[
+          {
+            label: 'Библиотека',
+            href: href({ to: '/$model/library', params: { model: model.code } }),
+          },
+        ]}
+        title="Статистика"
+      />
       <div className="flex flex-col gap-3 pb-2">
         <ChoiceChips
           label="Период"

@@ -19,12 +19,14 @@ interface DayChipsProps {
   onShowCancelledChange: (show: boolean) => void
   /** «Отметить выложенное вне плана…»; нет у «только чтение». */
   onOutsidePlan: (() => void) | null
+  /** «Публикации»: экран вне меню (DESIGN §2.4а); только КМ и владельцу. */
+  onPublications: (() => void) | null
   onReset: () => void
 }
 
 /**
  * Ряд чипов дня 40 (DESIGN §4.11): «Мои» (у КМ включён), «Все страницы ▾»; справа «⋯»:
- * «Показать по времени», «Отменённые · 2», «Отметить выложенное вне плана…».
+ * «Показать по времени», «Отменённые · 2», «Отметить выложенное вне плана…», «Публикации».
  */
 export function DayChips({
   accounts,
@@ -38,6 +40,7 @@ export function DayChips({
   showCancelled,
   onShowCancelledChange,
   onOutsidePlan,
+  onPublications,
   onReset,
 }: DayChipsProps) {
   const actions: MenuAction[] = [
@@ -63,6 +66,9 @@ export function DayChips({
       label: 'Отметить выложенное вне плана…',
       onSelect: onOutsidePlan,
     })
+  }
+  if (onPublications) {
+    actions.push({ id: 'publications', label: 'Публикации', onSelect: onPublications })
   }
   return (
     <div className="flex h-10 shrink-0 items-center gap-2">
