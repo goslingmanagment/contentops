@@ -136,7 +136,7 @@ export function LibraryRootScreen() {
       <div
         ref={scrollRef}
         onScroll={(event) => scroll.onScrollOffsetChange(event.currentTarget.scrollTop)}
-        className="-mx-7 min-h-0 flex-1 overflow-y-auto px-7 pt-3 pb-8"
+        className="-mx-4 min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-8 sm:-mx-7 sm:px-7"
       >
         <QueryErrorLine
           query={index}

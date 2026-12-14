@@ -209,6 +209,12 @@ test('the owner plans a week and a PPV release, Диана does her day', async 
     await dialog.getByRole('textbox', { name: 'Найти объект' }).fill(SET)
     await dialog.getByRole('button', { name: new RegExp(SET) }).click()
     await choosePages(dialog, [SET_PAGE.label])
+    // «День» opens on the seven days of the first empty place: on a Monday with this week
+    // full that is the next week, and today is one step back.
+    const earlier = dialog.getByRole('button', { name: 'Раньше' })
+    while (await earlier.isEnabled()) {
+      await earlier.click()
+    }
     await dialog.getByRole('radio', { name: formatShortDay(today) }).click()
     // Диана posts on Fansly pages: the row is hers without choosing anyone.
     await expect(

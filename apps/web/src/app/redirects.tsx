@@ -1,4 +1,4 @@
-import { mskDate } from '@contentops/contracts'
+import { mskDate, type SessionPrincipal } from '@contentops/contracts'
 import { getRouteApi, Link, Navigate } from '@tanstack/react-router'
 import { useClock } from '@/data/api-session'
 import { useModels, useSession } from '@/data/session'
@@ -8,8 +8,8 @@ import { readLastSection, type SectionKey } from '@/shell/last-section'
 import { useModelIndexPrefetch } from '@/shell/model/model-scope'
 
 /**
- * Адреса без экрана ведут дальше (план продуктов §2.4): `/` и `/<модель>` — на «Сегодня» модели,
- * где человек был в прошлый раз (у «Только кастомы» — на «Ждут вас»), `/<модель>/plan` — на сегодня.
+ * Без адреса раздела открываем Библиотеку, с главной возвращаемся в последний доступный
+ * раздел (DESIGN §2.3). Ссылка на конкретный экран всегда ведёт прямо туда.
  */
 
 function SectionRedirect({ model, section }: { model: string; section: SectionKey }) {
@@ -39,32 +39,40 @@ function SectionRedirect({ model, section }: { model: string; section: SectionKe
 export function EntryRedirect() {
   const session = useSession()
   // Пока сессия идёт, индекс модели, где человек был в прошлый раз, уже запрашивается.
-  useModelIndexPrefetch(readLastSection()?.model)
+  const last = readLastSection()
+  useModelIndexPrefetch(last?.model)
   if (!session.data) {
     return null
   }
   const models = session.data.models
-  const last = readLastSection()
   const remembered = last && models.includes(last.model) ? last : null
   const model = remembered?.model ?? models[0]
   if (!model) {
     return <Navigate to="/login" replace />
   }
-  return <SectionRedirect model={model} section={homeOf(session.data.person.role)} />
+  return <SectionRedirect model={model} section={homeOf(session.data, remembered?.section)} />
 }
 
-/** Дом человека: «Сегодня»; у «Только кастомы» — «Ждут вас». */
-function homeOf(role: string): SectionKey {
-  return role === 'customs' ? 'waiting' : 'today'
+/** При смене роли или входе другого человека сохранённый раздел может стать недоступен. */
+function homeOf({ person, first_day }: SessionPrincipal, last?: SectionKey): SectionKey {
+  if (person.role === 'customs') return 'waiting'
+  if (first_day) return 'today'
+  if (
+    person.role === 'reader' &&
+    (last === 'inbox' || last === 'publications' || last === 'stats')
+  ) {
+    return 'library'
+  }
+  return last ?? 'library'
 }
 
 const modelRouteApi = getRouteApi('/_shell/$model')
 
 export function ModelIndexRedirect() {
   const { model } = modelRouteApi.useParams()
-  const role = useSession().data?.person.role
-  if (!role) return null
-  return <SectionRedirect model={model} section={homeOf(role)} />
+  const session = useSession().data
+  if (!session) return null
+  return <SectionRedirect model={model} section={homeOf(session)} />
 }
 
 export function PlanTodayRedirect() {

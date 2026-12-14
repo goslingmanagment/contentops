@@ -30,10 +30,8 @@ function countOrNothing(value: number | undefined): number | undefined {
 }
 
 /**
- * Меню продукта (план продуктов §2.4): Сегодня · Ждут вас · План · Публикации · Съёмка · Приехало · Библиотека ·
- * Журнал. «Статистику» добавит её шаг пакета C2: пункта, который никуда не ведёт, нет. «Публикации» — у владельца
- * и КМ (что видно и что можно, решает Hub по входу человека).
- * «Только чтение» не видит «Приехало» (DESIGN §2.3); «Только кастомы» — «Съёмка» и «Ждут вас».
+ * Сначала четыре раздела образца 1б, ниже — сводка, дела и работа через Hub.
+ * У читателя нет приёмки, публикаций и статистики. У «Только кастомы» — своё короткое меню.
  */
 export function SectionNav({ model, collapsed }: SectionNavProps) {
   const href = useHref()
@@ -77,14 +75,23 @@ export function SectionNav({ model, collapsed }: SectionNavProps) {
 
   return (
     <nav aria-label="Разделы" className="flex flex-col gap-0.5">
+      {role === 'reader' ? null : (
+        <NavItem
+          href={href({ to: '/$model/inbox', params })}
+          icon={InboxIcon}
+          label="Приехало"
+          count={countOrNothing(counters?.inbox)}
+          active={active === 'inbox'}
+          collapsed={collapsed}
+        />
+      )}
       <NavItem
-        href={href({ to: '/$model/today', params })}
-        icon={SunIcon}
-        label="Сегодня"
-        active={active === 'today'}
+        href={href({ to: '/$model/library', params })}
+        icon={FolderIcon}
+        label="Библиотека"
+        active={active === 'library'}
         collapsed={collapsed}
       />
-      {waitingItem}
       <NavItem
         href={href({ to: '/$model/plan/$date', params: { ...params, date: today } })}
         icon={CalendarDaysIcon}
@@ -94,6 +101,22 @@ export function SectionNav({ model, collapsed }: SectionNavProps) {
         active={active === 'plan'}
         collapsed={collapsed}
       />
+      <NavItem
+        href={href({ to: '/$model/journal', params })}
+        icon={HistoryIcon}
+        label="Журнал"
+        active={active === 'journal'}
+        collapsed={collapsed}
+      />
+      <div aria-hidden className="mx-3 my-2 h-px bg-line-strong" />
+      <NavItem
+        href={href({ to: '/$model/today', params })}
+        icon={SunIcon}
+        label="Сегодня"
+        active={active === 'today'}
+        collapsed={collapsed}
+      />
+      {waitingItem}
       {role === 'owner' || role === 'manager' ? (
         <NavItem
           href={href({ to: '/$model/publications', params })}
@@ -113,30 +136,6 @@ export function SectionNav({ model, collapsed }: SectionNavProps) {
         />
       ) : null}
       {shootingItem}
-      {role === 'reader' ? null : (
-        <NavItem
-          href={href({ to: '/$model/inbox', params })}
-          icon={InboxIcon}
-          label="Приехало"
-          count={countOrNothing(counters?.inbox)}
-          active={active === 'inbox'}
-          collapsed={collapsed}
-        />
-      )}
-      <NavItem
-        href={href({ to: '/$model/library', params })}
-        icon={FolderIcon}
-        label="Библиотека"
-        active={active === 'library'}
-        collapsed={collapsed}
-      />
-      <NavItem
-        href={href({ to: '/$model/journal', params })}
-        icon={HistoryIcon}
-        label="Журнал"
-        active={active === 'journal'}
-        collapsed={collapsed}
-      />
     </nav>
   )
 }
