@@ -9,6 +9,7 @@ import { MakePpvDialogProvider } from './dialogs/make-ppv-dialog-provider'
 import { NewOrderDialogProvider } from './dialogs/order-dialog-provider'
 import { PlanDialogProvider } from './dialogs/plan-dialog-provider'
 import { Sidebar } from './sidebar/sidebar'
+import { AccountMenu } from './top-bar/account-menu'
 import { ProductSwitcher } from './top-bar/product-switcher'
 import { TopBar } from './top-bar/top-bar'
 import { UploadProvider } from './upload/upload-provider'
@@ -16,7 +17,7 @@ import { UploadProvider } from './upload/upload-provider'
 /**
  * Оболочка (DESIGN §2, §3.1): серый холст, колонка 240 (224 при окне 1280, значки уже
  * 1100), верхняя полоса 64 и белое поле с радиусом 16, которое отстоит от краёв на 12.
- * Экран рисуется внутри поля; колонка не прокручивается. На телефоне (уже 768) колонка
+ * Поле и колонка прокручиваются отдельно. На телефоне (уже 768) колонка
  * прячется за одной кнопкой «Меню» и открывается поверх поля (план продуктов §2.4).
  */
 export function AppShell() {
@@ -65,6 +66,9 @@ export function AppShell() {
                     {menuOpen ? <XIcon /> : <MenuIcon />}
                   </Button>
                   <ProductSwitcher />
+                  <div className="ml-auto">
+                    <AccountMenu />
+                  </div>
                 </header>
               ) : (
                 <>

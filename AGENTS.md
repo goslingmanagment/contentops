@@ -90,11 +90,11 @@ Agency Hub (`README.md`, `PRD.md`).
   Sign-in: ContentOps' own form (since 15.11.2026, C4) — its server asks Hub by login and password
   (`sso/password`, key `signin:contentops`), else its own accounts; the owner enters from Hub by the
   one-time code; a content manager's invitation lands on `/join#…` here (`ops/README.md` «Вход через
-  хаб»). The look
-  is Hub's `vendor/hub-look` (re-vendor from a clean hub commit with
-  `node scripts/vendor-look.mjs`). The one map: `~/code/SYSTEM.md` on the owner's machine.
-- **Продукт КМ** (с 15.11.2026, `v0.3.43`): своя рамка и меню «Сегодня · Ждут вас · План · Публикации · Статистика ·
-  Съёмка · Приехало · Библиотека · Журнал», у роли «Только кастомы» — «Съёмка · Ждут вас». Люди и роли входа («Контент-менеджер»,
+  хаб»). The one map: `~/code/SYSTEM.md` on the owner's machine.
+- **Вид** — образец 1б (`design/DESIGN.md`, `packages/ui/src/globals.css`). Из `vendor/hub-look` берём
+  формат дат (обновление из чистого коммита хаба — `node scripts/vendor-look.mjs`).
+- **Продукт КМ** — меню «Приехало · Библиотека · План · Журнал», под чертой «Сегодня · Ждут вас ·
+  Публикации · Статистика · Съёмка», у роли «Только кастомы» — «Съёмка · Ждут вас». Люди и роли входа («Контент-менеджер»,
   «Только кастомы») приходят из реестра Hub в ответе входа; учётка КМ в Hub открывает только ContentOps. «Съёмка»
   (вкладки «Кастомы» и «ТЗ») читает заказы и пишет шаги КАК ВОШЕДШИЙ ЧЕЛОВЕК — через дверь человека Hub
   (`/api/v1/person/custom-orders/*`, ключ входа и грант из сессии, `packages/hub/src/person-door.ts`); кто ведёт

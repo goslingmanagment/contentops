@@ -2,8 +2,7 @@ import { z } from 'zod'
 import { readStored, writeStored } from '@/lib/browser-storage'
 
 /**
- * Вход в раздел, где человек был в прошлый раз (DESIGN §2.3): Диана утром окажется в
- * Плане, владелец — в Библиотеке. Первый вход — Библиотека.
+ * Последняя модель и раздел в этой вкладке. При входе проверяем доступ заново (DESIGN §2.3).
  */
 const LAST_SECTION_KEY = 'contentops:last-section'
 
