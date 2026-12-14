@@ -94,18 +94,11 @@ test.describe('«Только чтение» на Лоре', () => {
   test('sees Библиотеку, План and Журнал without uploads, downloads or actions', async ({
     reader,
   }) => {
-    // The reader keeps the library, plan and journal, plus the three permitted work screens.
+    // The reader keeps the library, plan and journal; the screens off the menu open by address.
     await reader.goto('/lora/library')
     await expect(main(reader).getByRole('heading', { name: /^Библиотека/ })).toBeVisible()
     const nav = reader.getByRole('navigation', { name: 'Разделы' })
-    await expect(nav.getByRole('link')).toHaveText([
-      /^Библиотека/,
-      /^План/,
-      /^Журнал/,
-      /^Сегодня/,
-      /^Ждут вас/,
-      /^Съёмка/,
-    ])
+    await expect(nav.getByRole('link')).toHaveText([/^Библиотека/, /^План/, /^Журнал/])
     await expectNoActions(reader.locator('body'))
 
     // A section: tiles, filters, and the tile menu without work items.

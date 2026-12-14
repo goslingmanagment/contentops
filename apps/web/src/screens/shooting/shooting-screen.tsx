@@ -9,7 +9,7 @@ const routeApi = getRouteApi('/_shell/$model/shooting')
 /**
  * «Съёмка» `/<модель>/shooting` (план продуктов §2.4, пакет C3): вкладка «Кастомы» — заказы Hub
  * от «Проверен» до «Снят» со стороны съёмки (`?order=K-12` — заказ в панели); вкладка «ТЗ» —
- * задания модели, что не заказ фана. Старые «Заказы» Кастомов ведут сюда.
+ * задания модели, что не заказ фана. У «Только кастомы» сюда ведут и адреса Заказов Кастомов.
  */
 export function ShootingScreen() {
   const { tab, order } = routeApi.useSearch()
@@ -27,6 +27,7 @@ export function ShootingScreen() {
     })
   return (
     <HubOrdersView
+      place="shooting"
       selectedCode={order ?? null}
       onSelect={(code) => select(code)}
       onClosePanel={() => select(null)}

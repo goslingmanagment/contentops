@@ -1,11 +1,12 @@
 import { formatNumber, type ItemId, plural } from '@contentops/contracts'
 import { FieldHeader } from '@contentops/ui/components/field-header'
-import type { ItemMenuModel } from '@contentops/ui/components/item-menu'
+import type { ItemMenuModel, MenuAction } from '@contentops/ui/components/item-menu'
 import type { ObjectTileView } from '@contentops/ui/components/object-tile'
 import { EmptyState } from '@contentops/ui/components/state-lines'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { tileViewOf } from '@/app/search-params'
+import { useRole } from '@/data/session'
 import { useHistoryScroll } from '@/lib/use-history-state'
 import { useKeyboardShortcut } from '@/lib/use-keyboard-shortcut'
 import { ObjectSelectionBar } from '@/objects/object-selection-bar'
@@ -40,6 +41,7 @@ function objectsWord(count: number): string {
  */
 export function LibraryRootScreen() {
   const model = useCurrentModel()
+  const role = useRole()
   const search = routeApi.useSearch()
   const navigate = useNavigate({ from: '/$model/library' })
   const data = useLibraryRootData(model)
@@ -82,19 +84,26 @@ export function LibraryRootScreen() {
   const openObject = (id: ItemId) =>
     void navigate({ to: '/$model/i/$id', params: { model: model.code, id } })
 
-  const menu: ItemMenuModel = {
-    actions: [
-      {
-        id: 'deleted',
-        // «· 0» — шум: число стоит, только когда есть что вернуть.
-        label: data.deletedCount
-          ? `Удалённые объекты · ${formatNumber(data.deletedCount)}`
-          : 'Удалённые объекты',
-        onSelect: () =>
-          void navigate({ to: '/$model/library/deleted', params: { model: model.code } }),
-      },
-    ],
+  const menuActions: MenuAction[] = [
+    {
+      id: 'deleted',
+      // «· 0» — шум: число стоит, только когда есть что вернуть.
+      label: data.deletedCount
+        ? `Удалённые объекты · ${formatNumber(data.deletedCount)}`
+        : 'Удалённые объекты',
+      onSelect: () =>
+        void navigate({ to: '/$model/library/deleted', params: { model: model.code } }),
+    },
+  ]
+  // «Статистика» — экран вне меню (DESIGN §2.4а): нить к нему отсюда, КМ и владельцу.
+  if (role === 'owner' || role === 'manager') {
+    menuActions.push({
+      id: 'stats',
+      label: 'Статистика страниц',
+      onSelect: () => void navigate({ to: '/$model/stats', params: { model: model.code } }),
+    })
   }
+  const menu: ItemMenuModel = { actions: menuActions }
 
   return (
     <FieldLayout

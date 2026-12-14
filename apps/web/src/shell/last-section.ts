@@ -3,18 +3,17 @@ import { readStored, writeStored } from '@/lib/browser-storage'
 
 /**
  * Последняя модель и раздел в этой вкладке. При входе проверяем доступ заново (DESIGN §2.3).
+ * Четыре раздела меню и два раздела «Только кастомы»; старое значение (`today`, `publications`,
+ * `stats`) не разбирается — вход ведёт в Библиотеку.
  */
 const LAST_SECTION_KEY = 'contentops:last-section'
 
 export const SectionKeySchema = z.enum([
-  'today',
   'waiting',
   'shooting',
   'inbox',
   'library',
   'plan',
-  'publications',
-  'stats',
   'journal',
 ])
 export type SectionKey = z.infer<typeof SectionKeySchema>

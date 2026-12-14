@@ -5,18 +5,20 @@ import { IntegrationLine } from '@contentops/ui/components/integration-line'
 import { EmptyState, ErrorLine } from '@contentops/ui/components/state-lines'
 import { UiLink } from '@contentops/ui/components/ui-link'
 import { ExternalLinkIcon, PlusIcon, RefreshCwIcon } from 'lucide-react'
-import { useMemo } from 'react'
+import { type ReactNode, useMemo } from 'react'
 import { useHref } from '@/app/use-href'
 import { useClock } from '@/data/api-session'
 import { useHubOrderList } from '@/data/hub-orders'
 import { useRole } from '@/data/session'
 import { useKeyboardShortcut } from '@/lib/use-keyboard-shortcut'
 import { useMediaQuery } from '@/lib/use-media-query'
+import { CustomsViewSwitch } from '@/screens/library/shared/customs-view-switch'
 import { ShootingTabs } from '@/screens/shooting/shooting-tabs'
 import { FieldLayout } from '@/shell/field/field-layout'
 import { QueryErrorLine } from '@/shell/field/query-error-line'
 import { RefreshStrip } from '@/shell/field/refresh-strip'
 import { useCurrentModel } from '@/shell/model/model-context'
+import { useCustomsCount, useCustomsCrumbs } from '../customs-crumbs'
 import { OrdersSkeleton } from '../orders-skeleton'
 import { HubOrderPanel } from './hub-order-panel'
 import { HubOrderRow } from './hub-order-row'
@@ -29,7 +31,14 @@ import {
 } from './hub-order-text'
 import { useHubOrderActions } from './use-hub-order-actions'
 
+/**
+ * Где стоит список: в Библиотеке — «Кастомы › Заказы» с крошкой «Библиотека» и вкладками видов
+ * Кастомов; в «Съёмке» — её заголовок и вкладки «Кастомы · ТЗ». Остальное одно.
+ */
+export type HubOrdersPlace = 'library' | 'shooting'
+
 interface HubOrdersViewProps {
+  place: HubOrdersPlace
   /** Заказ в панели; `null` — панель закрыта. */
   selectedCode: string | null
   onSelect: (code: string) => void
@@ -37,13 +46,13 @@ interface HubOrdersViewProps {
 }
 
 /**
- * «Съёмка › Кастомы» (пакет C3; до него — Кастомы › Заказы, пакет N): дом заказа — Hub. Здесь
+ * «Кастомы › Заказы» в Библиотеке (пакет N) и «Съёмка › Кастомы» (пакет C3): дом заказа — Hub. Здесь
  * заказы Hub от «Проверен» до «Снят» — передать модели, у модели, правка, просрочено, снято, —
  * по коду Hub, со сроком, пожеланием фана и файлами, что держит ContentOps. Шаги съёмки
  * пишутся в Hub от имени человека; новый заказ записывают в Workboard; заказы ContentOps до Hub
  * — в «Архиве заказов». Hub недоступен — экран показывает последнее чтение и время.
  */
-export function HubOrdersView({ selectedCode, onSelect, onClosePanel }: HubOrdersViewProps) {
+export function HubOrdersView({ place, selectedCode, onSelect, onClosePanel }: HubOrdersViewProps) {
   const model = useCurrentModel()
   const role = useRole()
   const editable = role === 'owner' || role === 'manager'
@@ -111,12 +120,16 @@ export function HubOrdersView({ selectedCode, onSelect, onClosePanel }: HubOrder
         ) : null
       }
     >
-      <FieldHeader
-        title="Съёмка"
-        count={data?.items.length}
-        nav={<ShootingTabs value="customs" />}
-        actions={phone && selectedCode ? null : headerActions}
-      />
+      {place === 'library' ? (
+        <LibraryOrdersHeader actions={phone && selectedCode ? null : headerActions} />
+      ) : (
+        <FieldHeader
+          title="Съёмка"
+          count={data?.items.length}
+          nav={<ShootingTabs value="customs" />}
+          actions={phone && selectedCode ? null : headerActions}
+        />
+      )}
       <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-6 gap-y-1 pb-1">
         {line ? <IntegrationLine state={line.state}>{line.text}</IntegrationLine> : <span />}
         <UiLink
@@ -167,5 +180,24 @@ export function HubOrdersView({ selectedCode, onSelect, onClosePanel }: HubOrder
         ))}
       </div>
     </FieldLayout>
+  )
+}
+
+/**
+ * Шапка Кастомов в Библиотеке, как у архива и «Переделки в PPV»: крошка «Библиотека», «Кастомы 197»,
+ * вкладки видов. Число кастомов — из индекса каталога: у «Только кастомы» Библиотеки нет, и в «Съёмке»
+ * индекс не запрашивается.
+ */
+function LibraryOrdersHeader({ actions }: { actions: ReactNode }) {
+  const crumbs = useCustomsCrumbs()
+  const customsCount = useCustomsCount()
+  return (
+    <FieldHeader
+      crumbs={crumbs}
+      title="Кастомы"
+      count={customsCount}
+      nav={<CustomsViewSwitch value="orders" />}
+      actions={actions}
+    />
   )
 }

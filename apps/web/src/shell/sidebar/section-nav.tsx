@@ -4,13 +4,10 @@ import { useLocation } from '@tanstack/react-router'
 import {
   BellIcon,
   CalendarDaysIcon,
-  ChartColumnIcon,
   ClapperboardIcon,
   FolderIcon,
   HistoryIcon,
   InboxIcon,
-  NewspaperIcon,
-  SunIcon,
 } from 'lucide-react'
 import { useHref } from '@/app/use-href'
 import { useClock } from '@/data/api-session'
@@ -29,49 +26,28 @@ function countOrNothing(value: number | undefined): number | undefined {
   return value !== undefined && value > 0 ? value : undefined
 }
 
+/** Раздел, который подсвечен: только у адресов своей модели. */
+function useActiveSection(model: Model) {
+  const pathname = useLocation({ select: (location) => location.pathname })
+  return pathname.split('/')[1] === model.code ? sectionOfPath(pathname) : null
+}
+
 /**
- * Сначала четыре раздела образца 1б, ниже — сводка, дела и работа через Hub.
- * У читателя нет приёмки, публикаций и статистики. У «Только кастомы» — своё короткое меню.
+ * Четыре раздела образца 1б (DESIGN §2.2); у читателя нет «Приехало». У «Только кастомы» —
+ * своё короткое меню. Экраны вне меню (DESIGN §2.4а) открываются по адресу.
  */
-export function SectionNav({ model, collapsed }: SectionNavProps) {
+export function SectionNav(props: SectionNavProps) {
+  const role = useRole()
+  return role === 'customs' ? <CustomsNav {...props} /> : <StaffNav {...props} />
+}
+
+function StaffNav({ model, collapsed }: SectionNavProps) {
   const href = useHref()
   const role = useRole()
   const counters = useModelCounters(model.code)
-  const waiting = useWaiting(model.code, role)
   const today = mskDate(useClock().now())
-  const pathname = useLocation({ select: (location) => location.pathname })
-  const active = pathname.split('/')[1] === model.code ? sectionOfPath(pathname) : null
+  const active = useActiveSection(model)
   const params = { model: model.code }
-
-  const waitingItem = (
-    <NavItem
-      href={href({ to: '/$model/waiting', params })}
-      icon={BellIcon}
-      label="Ждут вас"
-      count={countOrNothing(waiting.total)}
-      active={active === 'waiting'}
-      collapsed={collapsed}
-    />
-  )
-
-  const shootingItem = (
-    <NavItem
-      href={href({ to: '/$model/shooting', params })}
-      icon={ClapperboardIcon}
-      label="Съёмка"
-      active={active === 'shooting'}
-      collapsed={collapsed}
-    />
-  )
-
-  if (role === 'customs') {
-    return (
-      <nav aria-label="Разделы" className="flex flex-col gap-0.5">
-        {shootingItem}
-        {waitingItem}
-      </nav>
-    )
-  }
 
   return (
     <nav aria-label="Разделы" className="flex flex-col gap-0.5">
@@ -108,34 +84,35 @@ export function SectionNav({ model, collapsed }: SectionNavProps) {
         active={active === 'journal'}
         collapsed={collapsed}
       />
-      <div aria-hidden className="mx-3 my-2 h-px bg-line-strong" />
+    </nav>
+  )
+}
+
+/** «Только кастомы»: «Съёмка · Ждут вас»; счётчик дел — из списка Hub. */
+function CustomsNav({ model, collapsed }: SectionNavProps) {
+  const href = useHref()
+  const role = useRole()
+  const waiting = useWaiting(model.code, role)
+  const active = useActiveSection(model)
+  const params = { model: model.code }
+
+  return (
+    <nav aria-label="Разделы" className="flex flex-col gap-0.5">
       <NavItem
-        href={href({ to: '/$model/today', params })}
-        icon={SunIcon}
-        label="Сегодня"
-        active={active === 'today'}
+        href={href({ to: '/$model/shooting', params })}
+        icon={ClapperboardIcon}
+        label="Съёмка"
+        active={active === 'shooting'}
         collapsed={collapsed}
       />
-      {waitingItem}
-      {role === 'owner' || role === 'manager' ? (
-        <NavItem
-          href={href({ to: '/$model/publications', params })}
-          icon={NewspaperIcon}
-          label="Публикации"
-          active={active === 'publications'}
-          collapsed={collapsed}
-        />
-      ) : null}
-      {role === 'owner' || role === 'manager' ? (
-        <NavItem
-          href={href({ to: '/$model/stats', params })}
-          icon={ChartColumnIcon}
-          label="Статистика"
-          active={active === 'stats'}
-          collapsed={collapsed}
-        />
-      ) : null}
-      {shootingItem}
+      <NavItem
+        href={href({ to: '/$model/waiting', params })}
+        icon={BellIcon}
+        label="Ждут вас"
+        count={countOrNothing(waiting.total)}
+        active={active === 'waiting'}
+        collapsed={collapsed}
+      />
     </nav>
   )
 }

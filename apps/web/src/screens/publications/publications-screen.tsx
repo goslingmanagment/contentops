@@ -17,6 +17,7 @@ import { StatusWord } from '@contentops/ui/components/status-word'
 import { cn } from '@contentops/ui/lib/utils'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
+import { useHref } from '@/app/use-href'
 import { useToday } from '@/data/api-session'
 import { usePublicationsFeed } from '@/data/publications'
 import { useKeyboardShortcut } from '@/lib/use-keyboard-shortcut'
@@ -54,6 +55,8 @@ export function PublicationsScreen() {
   const search = routeApi.useSearch()
   const model = useCurrentModel()
   const navigate = useNavigate()
+  const href = useHref()
+  const today = useToday()
   const narrow = useMediaQuery('(max-width: 1319px)')
   const window: PublicationWindow = search.window ?? (search.status ? 'all' : 'next30')
   const feed = usePublicationsFeed(model.code, { window, status: search.status, page: search.page })
@@ -149,6 +152,13 @@ export function PublicationsScreen() {
       }
     >
       <FieldHeader
+        // Экран вне меню (DESIGN §2.4а): в него ведёт «⋯» Плана, крошка — назад в сегодняшний день.
+        crumbs={[
+          {
+            label: 'План',
+            href: href({ to: '/$model/plan/$date', params: { model: model.code, date: today } }),
+          },
+        ]}
         title="Публикации"
         count={data?.publications.length}
         actions={
