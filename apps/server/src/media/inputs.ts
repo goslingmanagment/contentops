@@ -27,7 +27,10 @@ export interface MediaInput {
   mediaKind: 'video' | 'image' | null
 }
 
-export async function locateInput(env: MediaEnv, sha: Buffer | string): Promise<MediaInput> {
+export async function locateInput(
+  env: Pick<MediaEnv, 'db' | 'store'>,
+  sha: Buffer | string,
+): Promise<MediaInput> {
   const hex = shaHex(sha)
   const { rows } = await env.db.execute<{ storage_key: string; ext: string; media_kind: string }>(
     sql`SELECT storage_key, ext, media_kind FROM blobs
@@ -59,7 +62,7 @@ interface ProbeRow extends Record<string, unknown> {
  * cached JSON is parsed again, so the typed result never drifts from a fresh probe.
  */
 export async function probeVideoCached(
-  env: MediaEnv,
+  env: Pick<MediaEnv, 'db'> & { recipes: Pick<MediaEnv['recipes'], 'probeVideo'> },
   input: MediaInput,
   signal?: AbortSignal,
 ): Promise<VideoProbe> {
