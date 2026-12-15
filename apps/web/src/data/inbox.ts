@@ -25,6 +25,8 @@ import { queryKeys } from './query-keys'
 
 /** «Приехало» опрашивается раз в 10 с, пока в нём что-то готовится (DESIGN §3.13, п. 8). */
 const INBOX_POLL_MS = 10_000
+/** Пока собирается превью видео открытой группы, она перечитывается раз в 3 с (DESIGN §3.5). */
+const PREVIEW_POLL_MS = 3000
 
 /**
  * Групп на странице списка (SPEC §11.2). Сервер считает состояние каждой группы, а файлы,
@@ -107,6 +109,11 @@ export function useWholeInboxGroup(model: ModelCode, group: InboxGroup | null): 
     queryFn: ({ signal }) =>
       api.inbox.get({ params: { model, group: group?.id as string }, signal }),
     enabled: partial,
+    // A preview still being built comes to the player by itself.
+    refetchInterval: (query) =>
+      query.state.data?.files.some((file) => file.preview?.building && file.preview.url === null)
+        ? PREVIEW_POLL_MS
+        : false,
   })
   return useMemo(() => {
     if (!group || !partial || whole.data?.id !== group.id) {

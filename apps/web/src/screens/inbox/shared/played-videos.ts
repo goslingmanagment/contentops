@@ -69,11 +69,24 @@ export function usePlayedVideos(group: string): PlayedVideos {
   return { played: current.played, markPlayed, failed: current.failed, markFailed }
 }
 
-/** Видео, которые держат решение: с превью, которое открывается. */
+/** Видео, которые держат решение: с превью, которое открывается или ещё собирается. */
 export function videosToWatch(group: InboxGroup, failed: ReadonlySet<string> = new Set()) {
   return group.files.filter(
     (file) =>
-      file.media === 'video' && typeof file.preview?.url === 'string' && !failed.has(file.key),
+      file.media === 'video' &&
+      (typeof file.preview?.url === 'string' || Boolean(file.preview?.building)) &&
+      !failed.has(file.key),
+  )
+}
+
+/**
+ * Список отдаёт группу без превью, а у большой — только первые файлы: пока она не пришла целиком,
+ * неизвестно, что смотреть, и «Положить» закрыто. Иначе кнопка на миг открывалась бы до плеера.
+ */
+function stillLoading(group: InboxGroup): boolean {
+  const videos = group.files.filter((file) => file.media === 'video')
+  return (
+    videos.some((file) => file.preview === undefined) || (group.video_count ?? 0) > videos.length
   )
 }
 
@@ -83,6 +96,9 @@ export function watchReason(
   played: ReadonlySet<string>,
   failed: ReadonlySet<string> = new Set(),
 ): string | null {
+  if (stillLoading(group)) {
+    return 'Видео загружается'
+  }
   const videos = videosToWatch(group, failed)
   const seen = videos.filter((file) => played.has(file.key)).length
   return seen < videos.length ? `Сначала посмотрите видео · ${seen} из ${videos.length}` : null

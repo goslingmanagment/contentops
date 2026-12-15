@@ -4,12 +4,14 @@ import { join } from 'node:path'
 import type { CreateUploadCommand, UploadKind } from '@contentops/contracts/commands/uploads'
 import type { UploadResult } from '@contentops/contracts/domain/inbox'
 import { type Db, enqueueWork, logAction, type Tx, type values, withActorTx } from '@contentops/db'
+import { detectToolVersions, probeRecipe, type ToolVersions } from '@contentops/media'
 import { sql } from 'drizzle-orm'
 import { findItem, type ItemRow } from '../catalog/ids'
 import { linkNewPpv, requireCustomForPpv } from '../catalog/make-ppv'
 import { journalActor, requireActor } from '../commands'
 import type { Actor, ModelScope, RequestContext } from '../context'
 import { ApiProblem } from '../errors'
+import { locateInput, probeVideoCached } from '../media/inputs'
 import { type BlobStore, extOfName, mimeOfExt, sha256OfFile, shaBytes } from '../media/storage'
 import { registerBlob, StorageBusyError } from '../media/storage-ops'
 import type { Services } from '../services'
@@ -189,6 +191,26 @@ async function registerUpload(
   return sha
 }
 
+let tools: Promise<ToolVersions> | null = null
+
+/**
+ * Length and frame size of an uploaded video, before it is accepted. A file with a target becomes
+ * a version of its object in this very request, and a version is never rewritten (schema §9.4):
+ * taken before the worker's first look at the file, it would stay without a length for good — no
+ * length on the card, and an order never «сдан целиком» by it. The worker finds this probe by its
+ * recipe and does not repeat it. An unreadable file is the worker's to report, as before.
+ */
+async function measure(services: Services, sha: string): Promise<void> {
+  try {
+    tools ??= detectToolVersions()
+    const env = { db: services.db, recipes: { probeVideo: probeRecipe(await tools) } }
+    const input = await locateInput({ db: services.db, store: services.store }, sha)
+    await probeVideoCached(env, input, AbortSignal.timeout(30_000))
+  } catch {
+    tools = null
+  }
+}
+
 /** The model's source «веб-загрузка» (schema §3.4 `sources.kind`), made on the first upload. */
 export async function webSource(tx: Tx, modelId: string): Promise<string> {
   const find = async () => {
@@ -300,6 +322,7 @@ export async function createUpload(
     const kind = media[index] as values.MediaKind
     const sha = await registerUpload(services.db, services.store, actor, ctx.requestId, row, kind)
     planned.push({ row, media: kind, sha })
+    if (body.target && kind === 'video') await measure(services, sha)
   }
 
   const result = await services.command({ ctx, body }, async (tx, actor) => {
