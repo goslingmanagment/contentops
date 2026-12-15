@@ -6,6 +6,7 @@ import type {
   DraftHint,
   DraftState,
   InboxGroup,
+  InboxMarkup,
   OrderCandidate,
 } from '@contentops/contracts/domain/inbox'
 import type { ItemId, ItemType } from '@contentops/contracts/domain/item-type'
@@ -260,6 +261,194 @@ function needsDecision(): InboxRecord[] {
       ),
       accept_block: 'Мастер не собрался',
     }),
+  ]
+}
+
+/**
+ * Группы, которые агент приёмки уже разметил (SPEC §6.1): уверен, спрашивает, не контент, с
+ * заказом. Тексты выдуманы.
+ */
+function markedGroups(): InboxRecord[] {
+  const markup = (patch: Partial<InboxMarkup>): InboxMarkup => ({
+    sure: true,
+    question: null,
+    reason: '',
+    not_content: false,
+    checks: [],
+    context: [],
+    files: [],
+    by: INTAKE_AGENT,
+    at: at(TODAY, '07:10'),
+    ...patch,
+  })
+  /** Every file described, a video by its picture and its sound (SPEC §6.1). */
+  const withMarkup = (record: InboxRecord, value: InboxMarkup): InboxRecord => ({
+    ...record,
+    group: {
+      ...record.group,
+      markup: {
+        ...value,
+        files: record.group.files.map((file, index) =>
+          file.media === 'video'
+            ? {
+                file_key: file.key,
+                look:
+                  value.files[index]?.look ??
+                  'Одна в кадре, медленно подходит к камере и садится на край дивана.',
+                sound: value.files[index]?.sound ?? 'Речи нет, тихая музыка без слов.',
+              }
+            : { file_key: file.key },
+        ),
+      },
+    },
+  })
+  return [
+    withMarkup(
+      group({
+        id: 'g-m-picnic',
+        title: 'Пикник, 21.09',
+        source_path: '6. Life / 21.09 пикник',
+        root: '6. Life',
+        arrived_at: at(TODAY, '06:40'),
+        state: ready({ kind: 'new' }),
+        fields: fields({
+          type: 'life',
+          title: 'Пикник в парке',
+          description: 'Одна на пледе в парке, корзина с яблоками; на видео раскладывает плед.',
+          tags: ['пикник', 'парк'],
+        }),
+        files: files(
+          'g-m-picnic',
+          [
+            { count: 1, media: 'video', duration_s: 41, size_bytes: 90 * MB },
+            { count: 6, media: 'photo' },
+          ],
+          at(YESTERDAY, '14:05'),
+        ),
+      }),
+      markup({
+        sure: false,
+        question: 'Это лайф или сырьё для FYP?',
+        reason: 'снято на прогулке',
+        checks: [
+          { ok: false, text: 'На двух фото на фоне прохожие — лица видно' },
+          { ok: true, text: 'Все файлы сняты за один час' },
+        ],
+        context: [
+          { author: 'КМ', at: '21 сен, 11:30', text: 'Сними пару кадров на прогулке для ленты' },
+          { author: 'Лора', at: '21 сен, 14:20', text: 'прислала фото и видео', action: true },
+        ],
+        files: [
+          {
+            file_key: 'f001',
+            look: 'Раскладывает плед на траве, садится и машет рукой в камеру.',
+            sound: 'Речи нет; птицы и ветер.',
+          },
+        ],
+      }),
+    ),
+    withMarkup(
+      group({
+        id: 'g-m-sport',
+        title: 'Чёрный спорт',
+        source_path: '3. Customs / Чёрный спорт',
+        root: '3. Customs',
+        arrived_at: at(TODAY, '06:20'),
+        state: ready({
+          kind: 'order_part',
+          order_id: ORDER_ID.blackSport,
+          part: 'видео',
+          proposed: true,
+        }),
+        fields: fields({
+          type: 'custom',
+          title: 'Чёрный спортивный костюм',
+          description: 'Одна, в чёрном спортивном костюме, медленно раздевается на диване.',
+          tags: ['спорт', 'диван'],
+          order_id: ORDER_ID.blackSport,
+          fan_name: 'unknown',
+        }),
+        files: files(
+          'g-m-sport',
+          [{ count: 1, media: 'video', duration_s: 340, size_bytes: 700 * MB }],
+          at(YESTERDAY, '18:30'),
+        ),
+      }),
+      markup({
+        reason: 'ответ на карточку заказа',
+        checks: [
+          { ok: true, text: 'Прислано ответом на карточку заказа' },
+          { ok: true, text: '5:40 при заказанных «около 5 минут»' },
+          { ok: false, text: 'В кадре слышно имя — проверьте', file_key: 'f001', at_s: 222 },
+        ],
+        files: [
+          {
+            file_key: 'f001',
+            look: 'Одна в чёрном спортивном костюме на диване, к середине снимает куртку, в конце машет в камеру.',
+            sound: 'Говорит по-русски; на 3:42 называет имя; фоном тихая музыка.',
+          },
+        ],
+        context: [
+          {
+            author: 'Карточка заказа',
+            at: '18 сен',
+            text: 'Чёрный спортивный костюм, около 5 минут',
+          },
+          {
+            author: 'Лора',
+            at: '21 сен, 18:40',
+            text: 'прислала видео ответом на карточку',
+            action: true,
+          },
+        ],
+      }),
+    ),
+    withMarkup(
+      group({
+        id: 'g-m-mirror',
+        title: 'Зеркало, 22.09',
+        source_path: '1. PPV / 22.09 зеркало',
+        root: '1. PPV',
+        arrived_at: at(TODAY, '06:05'),
+        state: ready({ kind: 'new' }),
+        fields: fields({
+          type: 'ppv',
+          title: 'У зеркала в ванной',
+          description: 'Одна, у зеркала, ролик и фото одной съёмки.',
+          tags: ['зеркало', 'ванная'],
+          ppv_kind: 'bundle',
+        }),
+        files: files(
+          'g-m-mirror',
+          [
+            { count: 1, media: 'video', duration_s: 412, size_bytes: 900 * MB },
+            { count: 12, media: 'photo' },
+          ],
+          at(TODAY, '00:30'),
+        ),
+      }),
+      markup({
+        reason: 'ролик и фото одной съёмки',
+        checks: [{ ok: true, text: 'Ролик 6:52 и 12 фото, снято в одну ночь' }],
+      }),
+    ),
+    withMarkup(
+      group({
+        id: 'g-m-screens',
+        title: 'Скриншоты',
+        source_path: '8. Other / Скриншоты',
+        root: '8. Other',
+        arrived_at: at(TODAY, '05:50'),
+        state: ready({ kind: 'new' }),
+        fields: fields({ type: 'raw', title: 'Скриншоты' }),
+        files: files('g-m-screens', [{ count: 4, media: 'photo' }], at(TODAY, '05:40')),
+      }),
+      markup({
+        reason: 'скриншоты переписки',
+        not_content: true,
+        checks: [{ ok: true, text: 'Четыре снимка экрана телефона, людей в кадре нет' }],
+      }),
+    ),
   ]
 }
 
@@ -526,7 +715,13 @@ function decided(): InboxRecord[] {
 
 /** Groups of «Приехало» on a normal day. */
 export function buildLoraInbox(): InboxRecord[] {
-  return [...needsDecision(), ...readyGroups(), ...preparingGroups(), ...decided()]
+  return [
+    ...needsDecision(),
+    ...markedGroups(),
+    ...readyGroups(),
+    ...preparingGroups(),
+    ...decided(),
+  ]
 }
 
 /** `?demo=peak`: 12 packs and about 400 files, five «Что это?» from `8. Other`. */

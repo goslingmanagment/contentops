@@ -1,5 +1,5 @@
 import { formatDuration } from '@contentops/contracts/format'
-import { PauseIcon, PlayIcon } from 'lucide-react'
+import { PauseIcon, PlayIcon, Volume2Icon, VolumeXIcon } from 'lucide-react'
 import { Button } from '../button'
 import { segmentAt, type TimelineSegment, TimelineTrack } from '../timeline-track'
 
@@ -13,6 +13,9 @@ interface VideoControlsProps {
   disabled?: boolean
   /** Хронология, если она внесена: дорожка отрезков над управлением. */
   timeline?: readonly TimelineSegment[]
+  /** Звук: кнопка справа от времени, если её ждут. */
+  muted?: boolean
+  onMutedChange?: (muted: boolean) => void
 }
 
 /**
@@ -27,6 +30,8 @@ export function VideoControls({
   onSeek,
   disabled = false,
   timeline,
+  muted,
+  onMutedChange,
 }: VideoControlsProps) {
   const segment = timeline ? segmentAt(timeline, positionSeconds) : undefined
   return (
@@ -64,11 +69,23 @@ export function VideoControls({
           disabled={disabled}
           onChange={(event) => onSeek(Number(event.target.value))}
           aria-label="Позиция"
-          className="h-1 flex-1 cursor-pointer accent-foreground disabled:cursor-default disabled:opacity-40"
+          className="h-1 min-w-0 flex-1 cursor-pointer accent-foreground disabled:cursor-default disabled:opacity-40"
         />
         <span className="shrink-0 text-muted-foreground text-sm tabular-nums">
           {formatDuration(positionSeconds)} / {formatDuration(durationSeconds)}
         </span>
+        {onMutedChange ? (
+          <Button
+            variant="bar"
+            size="icon"
+            aria-label={muted ? 'Включить звук' : 'Выключить звук'}
+            aria-pressed={muted === true}
+            disabled={disabled}
+            onClick={() => onMutedChange(!muted)}
+          >
+            {muted ? <VolumeXIcon /> : <Volume2Icon />}
+          </Button>
+        ) : null}
       </div>
     </div>
   )

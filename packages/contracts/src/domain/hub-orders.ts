@@ -64,8 +64,12 @@ export type HubOrderCode = z.infer<typeof HubOrderCodeSchema>
 
 /** What the hub knows of a delivery or a retraction ContentOps reported. */
 export const HubReportSchema = z.object({
-  /** `pending` — not in the hub yet (retried), `sent` — the hub took it, `refused` — it said no. */
-  state: z.enum(['pending', 'sent', 'refused']),
+  /**
+   * `pending` — not in the hub yet (retried), `sent` — the hub took it, `refused` — it said no,
+   * `closed` — nothing was sent: the order was already given or closed in Hub, which has its own
+   * record of the delivery (SPEC §8.2).
+   */
+  state: z.enum(['pending', 'sent', 'refused', 'closed']),
   /** When the hub took it, or the last attempt. */
   at: InstantSchema.nullable(),
   /** The hub's refusal or the last failure in words. */

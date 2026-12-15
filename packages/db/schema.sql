@@ -1948,8 +1948,14 @@ CREATE TABLE public.inbox_groups (
     proposed_channel_id uuid,
     proposed_collection_id uuid,
     hub_order_code text,
+    markup jsonb,
+    markup_drafts uuid[],
+    markup_by uuid,
+    markup_at timestamp with time zone,
     CONSTRAINT inbox_groups_grouping_check CHECK (("grouping" = ANY (ARRAY['folder'::text, 'exif_day'::text, 'upload_cluster'::text, 'single'::text, 'manual'::text]))),
     CONSTRAINT inbox_groups_hub_order_code_format CHECK ((hub_order_code ~ '^K-[1-9][0-9]{0,15}$'::text)),
+    CONSTRAINT inbox_groups_markup_object CHECK ((jsonb_typeof(markup) = 'object'::text)),
+    CONSTRAINT inbox_groups_markup_whole CHECK ((((markup IS NULL) AND (markup_drafts IS NULL) AND (markup_by IS NULL) AND (markup_at IS NULL)) OR ((markup IS NOT NULL) AND (markup_drafts IS NOT NULL) AND (markup_by IS NOT NULL) AND (markup_at IS NOT NULL)))),
     CONSTRAINT inbox_groups_one_order CHECK (((custom_order_id IS NULL) OR (hub_order_code IS NULL))),
     CONSTRAINT inbox_groups_proposed_ppv_kind_check CHECK ((proposed_ppv_kind = ANY (ARRAY['bundle'::text, 'dm'::text]))),
     CONSTRAINT inbox_groups_proposed_purpose_check CHECK ((proposed_purpose = ANY (ARRAY['fyp'::text, 'ppv'::text, 'mass_dm'::text, 'unknown'::text]))),
@@ -4097,6 +4103,9 @@ ALTER TABLE ONLY public.inbox_drafts
 
 ALTER TABLE ONLY public.inbox_drafts
     ADD CONSTRAINT inbox_drafts_source_blob_sha256_fkey FOREIGN KEY (source_blob_sha256) REFERENCES public.blobs(sha256) ON DELETE RESTRICT;
+
+ALTER TABLE ONLY public.inbox_groups
+    ADD CONSTRAINT inbox_groups_markup_by_fkey FOREIGN KEY (markup_by) REFERENCES public.principals(id) ON DELETE RESTRICT;
 
 ALTER TABLE ONLY public.inbox_groups
     ADD CONSTRAINT inbox_groups_model_id_custom_order_id_fkey FOREIGN KEY (model_id, custom_order_id) REFERENCES public.custom_orders(model_id, id) ON DELETE RESTRICT;

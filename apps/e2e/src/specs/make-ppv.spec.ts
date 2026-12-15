@@ -26,7 +26,7 @@ test('«Сделать мастером PPV»: видео из сырья ста
   await dialog.getByRole('radio', { name: 'бандл' }).click()
   await dialog.getByLabel('Название').fill(title)
   await dialog.getByRole('button', { name: 'Создать PPV' }).click()
-  const made = km.getByRole('status').filter({ hasText: /Принято → PPV-\d+/ })
+  const made = km.getByRole('status').filter({ hasText: /В библиотеке: PPV-\d+/ })
   await expect(made).toBeVisible()
   const ppv = /PPV-\d+/.exec((await made.textContent()) ?? '')?.[0] ?? ''
   await expect(dialog).toBeHidden()

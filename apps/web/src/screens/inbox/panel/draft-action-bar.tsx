@@ -1,11 +1,19 @@
 import type { InboxGroup } from '@contentops/contracts'
 import { Button } from '@contentops/ui/components/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@contentops/ui/components/popover'
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { useUploads } from '@/shell/upload/upload-context'
 import type { IntakeActions } from '../shared/use-intake-actions'
-import { draftActionsOf, type PrimaryKind, type SecondaryKind } from './draft-actions'
+import {
+  draftActionsOf,
+  type PlaceModel,
+  type PrimaryKind,
+  placeModelOf,
+  type SecondaryKind,
+} from './draft-actions'
 import { ExtendPopover } from './extend-popover'
 import { RejectPopover } from './reject-popover'
+import { TypeButtons } from './type-buttons'
 
 /**
  * Откуда открыли всплывашку: клавишей из списка — туда и вернётся фокус после неё, чтобы
@@ -20,6 +28,8 @@ export interface ActionBarHandle {
   second: (origin?: PopoverOrigin) => void
   extend: (origin?: PopoverOrigin) => void
   reject: (origin?: PopoverOrigin) => void
+  /** Клавиша `3`: третья кнопка — «Не контент» у готовой группы, иначе «Отклонить…». */
+  third: (origin?: PopoverOrigin) => void
   focus: () => void
 }
 
@@ -33,10 +43,12 @@ interface DraftActionBarProps {
   /** Вторая дорога выбрана: дополнение или исправление принимается новым объектом. */
   separate: boolean
   onSeparateChange: (separate: boolean) => void
+  /** «Сначала посмотрите видео · 2 из 8»: пока не все видео группы включены. */
+  watchReason?: string | null
   handleRef: Ref<ActionBarHandle>
 }
 
-type OpenPopover = 'extend' | 'reject' | null
+type OpenPopover = 'extend' | 'reject' | 'type' | null
 
 /**
  * Кнопки сверху панели, всегда в видимой зоне (DESIGN §4.8): главная синяя, под ней
@@ -49,9 +61,11 @@ export function DraftActionBar({
   onReturnToList,
   separate,
   onSeparateChange,
+  watchReason = null,
   handleRef,
 }: DraftActionBarProps) {
   const model = draftActionsOf(group, separate)
+  const place = placeModelOf(group, separate, watchReason)
   const { openUploadDialog } = useUploads()
   const [popover, setPopover] = useState<OpenPopover>(null)
   const primaryRef = useRef<HTMLButtonElement>(null)
@@ -94,11 +108,30 @@ export function DraftActionBar({
   }
   const [second] = model.secondary
 
+  const remove = () => actions.reject([group.id], place?.removeReason ?? null, 'Убрано')
+  const runPlace = (run: 'accept' | 'remove') =>
+    run === 'remove' ? remove() : actions.accept(group, model.primary.command)
+
   useImperativeHandle(handleRef, () => ({
-    primary,
+    primary: () => {
+      if (!place) {
+        primary()
+      } else if (place.primary.enabled) {
+        runPlace(place.primary.run)
+      }
+    },
     second: (from = 'panel') => {
-      if (second && second !== 'reject') {
+      if (place) {
+        openPopover('type', from)
+      } else if (second && second !== 'reject') {
         runSecondary[second](from)
+      }
+    },
+    third: (from = 'panel') => {
+      if (place?.third && (place.third.run === 'remove' || place.placeable)) {
+        runPlace(place.third.run)
+      } else if (!place && model.secondary.includes('reject')) {
+        openPopover('reject', from)
       }
     },
     extend: (from = 'panel') => {
@@ -118,6 +151,22 @@ export function DraftActionBar({
     (model.primary.kind === 'accept' && actions.accepting) ||
     (model.primary.kind === 'retry' && actions.retrying) ||
     (model.primary.kind === 'substitute' && actions.deciding)
+
+  if (place) {
+    return (
+      <PlaceBar
+        group={group}
+        place={place}
+        actions={actions}
+        popover={popover}
+        onPopoverChange={(next) => (next ? openPopover(next, 'panel') : setPopover(null))}
+        onCloseAutoFocus={onCloseAutoFocus}
+        onRun={runPlace}
+        primaryRef={primaryRef}
+        pending={actions.accepting || actions.rejecting}
+      />
+    )
+  }
 
   return (
     <div className="flex flex-col gap-2">
@@ -165,6 +214,107 @@ export function DraftActionBar({
           />
         ) : null}
       </div>
+    </div>
+  )
+}
+
+/**
+ * Кнопки готовой группы (DESIGN §4.8): главная, под ней «Другое…» и третья. «Дополнить…» и
+ * «Отклонить…» открываются из «⋯» и держатся за ряд кнопок.
+ */
+function PlaceBar({
+  group,
+  place,
+  actions,
+  popover,
+  onPopoverChange,
+  onCloseAutoFocus,
+  onRun,
+  primaryRef,
+  pending,
+}: {
+  group: InboxGroup
+  place: PlaceModel
+  actions: IntakeActions
+  popover: OpenPopover
+  onPopoverChange: (popover: Exclude<OpenPopover, null> | null) => void
+  onCloseAutoFocus: (event: Event) => void
+  onRun: (run: 'accept' | 'remove') => void
+  primaryRef: Ref<HTMLButtonElement>
+  pending: boolean
+}) {
+  const third = place.third
+  return (
+    <div className="flex flex-col gap-2">
+      <Button
+        ref={primaryRef}
+        disabled={!place.primary.enabled}
+        pending={pending}
+        onClick={() => onRun(place.primary.run)}
+        className="w-full"
+      >
+        {place.primary.label}
+      </Button>
+      <ExtendPopover
+        group={group}
+        open={popover === 'extend'}
+        onOpenChange={(open) => onPopoverChange(open ? 'extend' : null)}
+        onCloseAutoFocus={onCloseAutoFocus}
+        onExtend={(itemId, role) =>
+          actions.accept(group, { as: 'default', extend: { item_id: itemId, role } })
+        }
+        anchorOnly
+      >
+        <div className="flex gap-2">
+          <Popover
+            open={popover === 'type'}
+            onOpenChange={(open) => onPopoverChange(open ? 'type' : null)}
+          >
+            <PopoverTrigger asChild>
+              <Button variant="outline" className="min-w-0 flex-1">
+                Другое…
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="start"
+              className="w-90 gap-2"
+              onCloseAutoFocus={onCloseAutoFocus}
+            >
+              <p className="text-ink-3 text-sm">Что это?</p>
+              <TypeButtons
+                label="Что это?"
+                value={group.markup?.not_content ? null : group.fields.type}
+                onChange={(type) => {
+                  onPopoverChange(null)
+                  actions.setType([group.id], type)
+                }}
+              />
+            </PopoverContent>
+          </Popover>
+          {third ? (
+            <Button
+              variant="outline"
+              className="min-w-0 flex-1"
+              disabled={third.run === 'accept' && !place.placeable}
+              onClick={() => onRun(third.run)}
+            >
+              {third.label}
+            </Button>
+          ) : null}
+        </div>
+      </ExtendPopover>
+      <RejectPopover
+        open={popover === 'reject'}
+        onOpenChange={(open) => onPopoverChange(open ? 'reject' : null)}
+        onCloseAutoFocus={onCloseAutoFocus}
+        onReject={(reason) => actions.reject([group.id], reason)}
+        align="end"
+        anchorOnly
+      >
+        <div className="flex min-h-4.5 items-center text-muted-foreground text-sm">
+          {place.reason}
+        </div>
+      </RejectPopover>
     </div>
   )
 }

@@ -6,7 +6,7 @@ import { InstantSchema } from './common'
  * ContentOps' (a custom shooting late at the model, a week to approve, a custom copy outside its folder,
  * a publication waiting) — read through the person's own sign-in through Hub, kept a minute, never
  * copied into the database. Each opens where it is decided. ContentOps' own lines («Сверить 8»,
- * «Приехало: нужно решение 1») come from its own reads on the screen.
+ * «Приехало: нужен ответ 1») come from its own reads on the screen.
  */
 export const HubMatterSchema = z.object({
   id: z.int().positive(),

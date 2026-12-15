@@ -7,13 +7,13 @@ import {
   plural,
 } from '@contentops/contracts'
 
-/** Полоска после «Принять» (DESIGN §3.8): «Принято → CUS-198 · Открыть» и следующий шаг. */
+/** Полоска после «Положить» (DESIGN §3.8): «В библиотеке: CUS-198 · Открыть» и следующий шаг. */
 
 const ACCEPTED_PREFIX: Record<AcceptHow, (id: string) => string> = {
-  new: (id) => `Принято → ${id}`,
-  upload: (id) => `Принято → ${id}`,
-  delivery: (id) => `Принято → ${id}`,
-  extend: (id) => `Принято → + в ${id}`,
+  new: (id) => `В библиотеке: ${id}`,
+  upload: (id) => `В библиотеке: ${id}`,
+  delivery: (id) => `В библиотеке: ${id}`,
+  extend: (id) => `В библиотеке: + в ${id}`,
   fix: (id) => `Принято как исправление → ${id}`,
   duplicate: (id) => `Уже есть: ${id}`,
 }
@@ -36,7 +36,7 @@ const BECAME: Record<AcceptHow, (id: string) => string> = {
 const NAMED = 4
 
 /**
- * Итог «Принять N» (§3.3, §3.8): чем стала каждая группа — «Принято: SET-075, LIFE-192,
+ * Итог «Положить N» (§3.3, §3.8): чем стала каждая группа — «В библиотеке: SET-075, LIFE-192,
  * + в SET-074, PRM-017»; непрошедшие — «· 1 не готова», их выделяет «Показать».
  */
 export function acceptManyMessage(result: AcceptManyResult): string {
@@ -44,13 +44,13 @@ export function acceptManyMessage(result: AcceptManyResult): string {
     entry.ok && entry.accepted ? [BECAME[entry.accepted.how](entry.accepted.item_id)] : [],
   )
   if (became.length === 0) {
-    return batchMessage('Принято', result)
+    return batchMessage('В библиотеке', result)
   }
   const named = became.length > NAMED ? became.slice(0, NAMED - 1) : became
   const rest = became.length - named.length
   const failed = result.results.filter((entry) => !entry.ok).length
   return [
-    `Принято: ${named.join(', ')}${rest > 0 ? ` и ещё ${formatNumber(rest)}` : ''}`,
+    `В библиотеке: ${named.join(', ')}${rest > 0 ? ` и ещё ${formatNumber(rest)}` : ''}`,
     failed > 0
       ? `${formatNumber(failed)} не ${plural(failed, ['готова', 'готовы', 'готовы'])}`
       : null,

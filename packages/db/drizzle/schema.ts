@@ -2646,68 +2646,6 @@ export const hubVaultMedia = pgTable("hub_vault_media", {
 	unique("hub_vault_media_member").on(table.accountId, table.albumId, table.memberRef, table.modelId),
 ]);
 
-export const inboxGroups = pgTable("inbox_groups", {
-	modelId: uuid("model_id").notNull(),
-	id: uuid().default(sql`uuidv7()`).notNull(),
-	sourceId: uuid("source_id").notNull(),
-	groupKey: text("group_key").notNull(),
-	grouping: text().notNull(),
-	folderObjectId: uuid("folder_object_id"),
-	evidence: jsonb(),
-	discoveredAt: timestamp("discovered_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	closedAt: timestamp("closed_at", { withTimezone: true, mode: 'string' }),
-	proposedType: text("proposed_type"),
-	proposedTitle: text("proposed_title"),
-	proposedTitleEn: text("proposed_title_en"),
-	proposedDescription: text("proposed_description"),
-	proposedTags: jsonb("proposed_tags"),
-	proposedPpvKind: text("proposed_ppv_kind"),
-	proposedPurpose: text("proposed_purpose"),
-	hasSecondPerson: boolean("has_second_person"),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
-	rowVersion: bigint("row_version", { mode: "number" }).default(1).notNull(),
-	customOrderId: uuid("custom_order_id"),
-	proposedChannelId: uuid("proposed_channel_id"),
-	proposedCollectionId: uuid("proposed_collection_id"),
-	hubOrderCode: text("hub_order_code"),
-}, (table): PgTableExtraConfigValue[] => [
-	foreignKey({
-			columns: [table.modelId, table.sourceId],
-			foreignColumns: [sources.id, sources.modelId],
-			name: "inbox_groups_model_id_source_id_fkey"
-		}).onDelete("restrict"),
-	foreignKey({
-			columns: [table.modelId, table.folderObjectId],
-			foreignColumns: [sourceObjects.id, sourceObjects.modelId],
-			name: "inbox_groups_model_id_folder_object_id_fkey"
-		}).onDelete("restrict"),
-	foreignKey({
-			columns: [table.modelId, table.customOrderId],
-			foreignColumns: [customOrders.id, customOrders.modelId],
-			name: "inbox_groups_model_id_custom_order_id_fkey"
-		}).onDelete("restrict"),
-	foreignKey({
-			columns: [table.modelId, table.proposedChannelId],
-			foreignColumns: [promoChannels.id, promoChannels.modelId],
-			name: "inbox_groups_model_id_proposed_channel_id_fkey"
-		}).onDelete("restrict"),
-	foreignKey({
-			columns: [table.modelId, table.proposedCollectionId],
-			foreignColumns: [contentItems.id, contentItems.modelId],
-			name: "inbox_groups_model_id_proposed_collection_id_fkey"
-		}).onDelete("restrict"),
-	primaryKey({ columns: [table.id, table.modelId], name: "inbox_groups_pkey"}),
-	unique("inbox_groups_model_id_source_id_group_key_key").on(table.groupKey, table.modelId, table.sourceId),
-	check("inbox_groups_grouping_check", sql`"grouping" = ANY (ARRAY['folder'::text, 'exif_day'::text, 'upload_cluster'::text, 'single'::text, 'manual'::text])`),
-	check("inbox_groups_proposed_type_check", sql`proposed_type = ANY (ARRAY['PPV'::text, 'SET'::text, 'SXT'::text, 'CUS'::text, 'FYP'::text, 'LIFE'::text, 'RAW'::text, 'PRM'::text])`),
-	check("inbox_groups_proposed_ppv_kind_check", sql`proposed_ppv_kind = ANY (ARRAY['bundle'::text, 'dm'::text])`),
-	check("inbox_groups_proposed_purpose_check", sql`proposed_purpose = ANY (ARRAY['fyp'::text, 'ppv'::text, 'mass_dm'::text, 'unknown'::text])`),
-	check("inbox_groups_hub_order_code_format", sql`hub_order_code ~ '^K-[1-9][0-9]{0,15}$'::text`),
-	check("inbox_groups_one_order", sql`(custom_order_id IS NULL) OR (hub_order_code IS NULL)`),
-]);
-
 export const originalCopies = pgTable("original_copies", {
 	modelId: uuid("model_id").notNull(),
 	id: uuid().default(sql`uuidv7()`).notNull(),
@@ -3041,6 +2979,79 @@ export const hubPostAttachments = pgTable("hub_post_attachments", {
 	check("hub_post_attachments_matched_version", sql`(matched_asset_id IS NULL) = (matched_version_id IS NULL)`),
 	check("hub_post_attachments_receipt_version", sql`(receipt_entry_id IS NULL) OR (matched_version_id IS NOT NULL)`),
 	check("hub_post_attachments_matched", sql`((match_strength = 'none'::text) = (matched_version_id IS NULL)) AND ((matched_at IS NULL) = (matched_version_id IS NULL))`),
+]);
+
+export const inboxGroups = pgTable("inbox_groups", {
+	modelId: uuid("model_id").notNull(),
+	id: uuid().default(sql`uuidv7()`).notNull(),
+	sourceId: uuid("source_id").notNull(),
+	groupKey: text("group_key").notNull(),
+	grouping: text().notNull(),
+	folderObjectId: uuid("folder_object_id"),
+	evidence: jsonb(),
+	discoveredAt: timestamp("discovered_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	closedAt: timestamp("closed_at", { withTimezone: true, mode: 'string' }),
+	proposedType: text("proposed_type"),
+	proposedTitle: text("proposed_title"),
+	proposedTitleEn: text("proposed_title_en"),
+	proposedDescription: text("proposed_description"),
+	proposedTags: jsonb("proposed_tags"),
+	proposedPpvKind: text("proposed_ppv_kind"),
+	proposedPurpose: text("proposed_purpose"),
+	hasSecondPerson: boolean("has_second_person"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	rowVersion: bigint("row_version", { mode: "number" }).default(1).notNull(),
+	customOrderId: uuid("custom_order_id"),
+	proposedChannelId: uuid("proposed_channel_id"),
+	proposedCollectionId: uuid("proposed_collection_id"),
+	hubOrderCode: text("hub_order_code"),
+	markup: jsonb(),
+	markupDrafts: uuid("markup_drafts").array(),
+	markupBy: uuid("markup_by"),
+	markupAt: timestamp("markup_at", { withTimezone: true, mode: 'string' }),
+}, (table): PgTableExtraConfigValue[] => [
+	foreignKey({
+			columns: [table.modelId, table.sourceId],
+			foreignColumns: [sources.id, sources.modelId],
+			name: "inbox_groups_model_id_source_id_fkey"
+		}).onDelete("restrict"),
+	foreignKey({
+			columns: [table.modelId, table.folderObjectId],
+			foreignColumns: [sourceObjects.id, sourceObjects.modelId],
+			name: "inbox_groups_model_id_folder_object_id_fkey"
+		}).onDelete("restrict"),
+	foreignKey({
+			columns: [table.modelId, table.customOrderId],
+			foreignColumns: [customOrders.id, customOrders.modelId],
+			name: "inbox_groups_model_id_custom_order_id_fkey"
+		}).onDelete("restrict"),
+	foreignKey({
+			columns: [table.modelId, table.proposedChannelId],
+			foreignColumns: [promoChannels.id, promoChannels.modelId],
+			name: "inbox_groups_model_id_proposed_channel_id_fkey"
+		}).onDelete("restrict"),
+	foreignKey({
+			columns: [table.modelId, table.proposedCollectionId],
+			foreignColumns: [contentItems.id, contentItems.modelId],
+			name: "inbox_groups_model_id_proposed_collection_id_fkey"
+		}).onDelete("restrict"),
+	foreignKey({
+			columns: [table.markupBy],
+			foreignColumns: [principals.id],
+			name: "inbox_groups_markup_by_fkey"
+		}).onDelete("restrict"),
+	primaryKey({ columns: [table.id, table.modelId], name: "inbox_groups_pkey"}),
+	unique("inbox_groups_model_id_source_id_group_key_key").on(table.groupKey, table.modelId, table.sourceId),
+	check("inbox_groups_grouping_check", sql`"grouping" = ANY (ARRAY['folder'::text, 'exif_day'::text, 'upload_cluster'::text, 'single'::text, 'manual'::text])`),
+	check("inbox_groups_proposed_type_check", sql`proposed_type = ANY (ARRAY['PPV'::text, 'SET'::text, 'SXT'::text, 'CUS'::text, 'FYP'::text, 'LIFE'::text, 'RAW'::text, 'PRM'::text])`),
+	check("inbox_groups_proposed_ppv_kind_check", sql`proposed_ppv_kind = ANY (ARRAY['bundle'::text, 'dm'::text])`),
+	check("inbox_groups_proposed_purpose_check", sql`proposed_purpose = ANY (ARRAY['fyp'::text, 'ppv'::text, 'mass_dm'::text, 'unknown'::text])`),
+	check("inbox_groups_hub_order_code_format", sql`hub_order_code ~ '^K-[1-9][0-9]{0,15}$'::text`),
+	check("inbox_groups_one_order", sql`(custom_order_id IS NULL) OR (hub_order_code IS NULL)`),
+	check("inbox_groups_markup_object", sql`jsonb_typeof(markup) = 'object'::text`),
+	check("inbox_groups_markup_whole", sql`((markup IS NULL) AND (markup_drafts IS NULL) AND (markup_by IS NULL) AND (markup_at IS NULL)) OR ((markup IS NOT NULL) AND (markup_drafts IS NOT NULL) AND (markup_by IS NOT NULL) AND (markup_at IS NOT NULL))`),
 ]);
 
 export const customOrders = pgTable("custom_orders", {

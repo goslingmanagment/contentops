@@ -271,28 +271,29 @@ export function useIntakeActions({ onShow, onDecided }: ActionsOptions = {}) {
     onSuccess: () => toast.show({ message: 'Возвращено в работу' }),
   })
 
-  const reject = useIntentMutation<{ ids: readonly string[]; reason: string | null }, InboxGroup[]>(
-    {
-      failed: 'Не отклонилось',
-      run: ({ ids, reason }, key) =>
-        Promise.all(ids.map((id) => commands.reject(id, reason, `${key}:${id}`))),
-      invalidates: changed,
-      onSuccess: (groups) => {
-        dropGroups(groups.map((group) => group.id))
-        const [single] = groups
-        if (single) {
-          onDecided?.(single, 'gone')
-        }
-        toast.show({
-          message: groups.length === 1 ? 'Отклонено' : `Отклонено: ${groupsWord(groups.length)}`,
-          action:
-            groups.length === 1 && single
-              ? { label: 'Вернуть', onSelect: () => restore.start(single.id) }
-              : undefined,
-        })
-      },
+  const reject = useIntentMutation<
+    { entries: readonly { id: string; reason: string | null }[]; word: string },
+    InboxGroup[]
+  >({
+    failed: 'Не отклонилось',
+    run: ({ entries }, key) =>
+      Promise.all(entries.map(({ id, reason }) => commands.reject(id, reason, `${key}:${id}`))),
+    invalidates: changed,
+    onSuccess: (groups, { word }) => {
+      dropGroups(groups.map((group) => group.id))
+      const [single] = groups
+      if (single) {
+        onDecided?.(single, 'gone')
+      }
+      toast.show({
+        message: groups.length === 1 ? word : `${word}: ${groupsWord(groups.length)}`,
+        action:
+          groups.length === 1 && single
+            ? { label: 'Вернуть', onSelect: () => restore.start(single.id) }
+            : undefined,
+      })
     },
-  )
+  })
 
   const retry = useIntentMutation<string, InboxGroup>({
     failed: 'Не повторилось',
@@ -340,7 +341,15 @@ export function useIntakeActions({ onShow, onDecided }: ActionsOptions = {}) {
       videoDestination.start({ ids, destination }),
     merge: (ids: readonly string[]) => merge.start(ids),
     split: (group: InboxGroup, keys: readonly string[]) => split.start({ group, keys }),
-    reject: (ids: readonly string[], reason: string | null) => reject.start({ ids, reason }),
+    /** «Отклонить…» — «Отклонено»; «Не контент» и «Убрать N» — «Убрано». */
+    reject: (ids: readonly string[], reason: string | null, word = 'Отклонено') =>
+      reject.start({ entries: ids.map((id) => ({ id, reason })), word }),
+    /** «Убрать N» у «Похоже, не контент»: причина каждой — что написал агент. */
+    remove: (groups: readonly InboxGroup[]) =>
+      reject.start({
+        entries: groups.map((group) => ({ id: group.id, reason: group.markup?.reason ?? null })),
+        word: 'Убрано',
+      }),
     rejecting: reject.isPending,
     retry: (id: string) => retry.start(id),
     retrying: retry.isPending,

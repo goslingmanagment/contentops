@@ -8,12 +8,14 @@ import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { handleSql } from '../catalog/ids'
 import type { Actor } from '../context'
+import { inProduction, readHubOrders } from '../hub-orders/view'
+import { readOrders } from '../hub-orders/work'
 import { createLogger } from '../logger'
 import type { BlobStore } from '../media/storage'
 import { registerBlob } from '../media/storage-ops'
 import { tempStore } from '../media/testing'
 import { buildServer } from '../server'
-import { call, newKey, signIn } from '../testing/server'
+import { addPerson, call, newKey, signIn } from '../testing/server'
 import { acceptGroup } from './accept'
 import { draftZipExport } from './draft-files'
 import { fetchHandler } from './fetch'
@@ -1178,6 +1180,262 @@ describe('which order a new custom is (SPEC §8.2, DESIGN §6.1, §6.6)', () => 
       SELECT array_agg(one ->> 'code') AS codes FROM hub_order_reads, jsonb_array_elements(orders) one
        WHERE model_id = ${h.modelId}::uuid`)
     expect(rows[0]?.codes).toContain('K-9999')
+  })
+
+  /** An agent with a manager's rights on Лора (SPEC §11.1): its bearer token. */
+  let agentToken: string | null = null
+  const agent = async () => {
+    if (agentToken) return agentToken
+    const on = await call(app, {
+      method: 'PATCH',
+      url: '/api/v1/admin/integrations/agents',
+      as: owner,
+      key: newKey(),
+      body: { switches: { enabled: true } },
+    })
+    expect(on.statusCode, on.body).toBe(200)
+    const added = await call(app, {
+      method: 'POST',
+      url: '/api/v1/admin/agents',
+      as: owner,
+      key: newKey(),
+      body: { name: 'Агент приёмки', role: 'manager', models: ['lora'] },
+    })
+    const token = await call(app, {
+      method: 'POST',
+      url: `/api/v1/admin/agents/${added.json().id}/tokens`,
+      as: owner,
+      key: newKey(),
+      body: { agent_id: added.json().id, expires_in_days: null },
+    })
+    agentToken = `Bearer ${token.json().secret}`
+    return agentToken
+  }
+  const mark = async (group: string, as: string, body: unknown, version?: number) =>
+    call(app, {
+      method: 'POST',
+      url: `/api/v1/lora/inbox/groups/${group}:mark`,
+      as,
+      key: newKey(),
+      ifMatch: version ?? (await groupView(group)).version,
+      body,
+    })
+  /** A markup of every file of the group: each video by its picture and its sound. */
+  const markupOf = async (group: string) => ({
+    ...MARKUP,
+    files: (await groupView(group)).files.map((file: { key: string }) => ({
+      file_key: file.key,
+      look: 'Одна у окна, медленно поворачивается к камере',
+      sound: 'Речи нет, тихая музыка',
+    })),
+  })
+  const MARKUP = {
+    sure: false,
+    question: 'Это заказ?',
+    reason: 'прислано без карточки',
+    not_content: true,
+    checks: [{ ok: false, text: 'Карточки нет' }],
+    context: [{ author: 'Чаттер', at: '1 ноя, 10:00', text: 'прислала видео', action: true }],
+  }
+
+  it('an order an agent chose is confirmed one group at a time: «Положить N» leaves it', async () => {
+    const order = await newOrder({ brief: 'Балкон и зонт', duration: '2 минуты' })
+    const path = `${LORA_ROOT}/3. Customs/ролик для чата.mp4`
+    upload(path, 5181)
+    await scan()
+    const { group_id, draft_id } = await groupOfPath(path)
+    expect(await orderRow(group_id)).toBeNull()
+    await fetchAll()
+    await makeReady(draft_id)
+    const before = await groupView(group_id)
+    const chosen = await call(app, {
+      method: 'PATCH',
+      url: `/api/v1/lora/inbox/groups/${group_id}`,
+      as: await agent(),
+      key: newKey(),
+      ifMatch: before.version,
+      body: { order_id: order.id },
+    })
+    expect(chosen.statusCode, chosen.body).toBe(200)
+    expect(chosen.json().state).toMatchObject({
+      kind: 'ready',
+      note: { kind: 'order_part', order_id: order.id, proposed: true },
+    })
+    const many = await call(app, {
+      method: 'POST',
+      url: '/api/v1/lora/inbox/groups:accept',
+      as: owner,
+      key: newKey(),
+      body: { group_ids: [group_id] },
+    })
+    expect(many.json().results).toEqual([
+      { id: group_id, ok: false, code: 'order_unconfirmed', accepted: null },
+    ])
+    // «Да, это K-…» on the group itself: a delivery of the order.
+    expect((await accept(group_id)).json()).toMatchObject({ how: 'delivery' })
+    expect(await deliveries(order.id)).toEqual([{ part: 'video', files: 1 }])
+  })
+
+  it('the markup holds for its files only, an agent or a manager writes it, a person wins', async () => {
+    const reader = await addPerson(app, owner, {
+      name: 'Читатель',
+      login: 'markup-reader',
+      role: 'reader',
+      models: ['lora'],
+    })
+    const first = `${LORA_ROOT}/3. Customs/Разметка/a.mp4`
+    upload(first, 5191)
+    await scan()
+    const { group_id } = await groupOfPath(first)
+    const full = await markupOf(group_id)
+    const [only] = full.files
+    expect((await mark(group_id, reader.session, full)).statusCode).toBe(403)
+    // Not sure without a question is refused by the contract.
+    expect((await mark(group_id, await agent(), { ...full, question: null })).statusCode).toBe(400)
+    // Every file, a video by its picture and its sound: the server checks, not the prompt.
+    const none = await mark(group_id, await agent(), { ...full, files: [] })
+    expect(none.statusCode).toBe(422)
+    expect(none.json()).toMatchObject({
+      code: 'markup_incomplete',
+      details: { missing: [{ file_key: only?.file_key, lacks: ['file'] }] },
+    })
+    const mute = await mark(group_id, await agent(), {
+      ...full,
+      files: [{ file_key: only?.file_key, look: 'Одна у окна' }],
+    })
+    expect(mute.json()).toMatchObject({
+      code: 'markup_incomplete',
+      details: { missing: [{ file_key: only?.file_key, lacks: ['sound'] }] },
+    })
+    // Two agents at once: the one with an old version is refused, nothing is overwritten.
+    const version = (await groupView(group_id)).version
+    const marked = await mark(group_id, await agent(), full, version)
+    expect(marked.statusCode, marked.body).toBe(200)
+    expect((await mark(group_id, await agent(), full, version)).statusCode).toBe(412)
+    expect(marked.json().markup).toMatchObject({
+      sure: false,
+      question: 'Это заказ?',
+      by: { type: 'agent', name: 'Агент приёмки' },
+    })
+    // A new file of the same folder: the markup was written for other files.
+    upload(`${LORA_ROOT}/3. Customs/Разметка/b.mp4`, 5192)
+    await scan()
+    expect((await groupOfPath(`${LORA_ROOT}/3. Customs/Разметка/b.mp4`)).group_id).toBe(group_id)
+    expect((await groupView(group_id)).markup).toBeNull()
+    const missing = await call(app, {
+      method: 'GET',
+      url: '/api/v1/lora/inbox?markup=missing&limit=200',
+      as: owner,
+    })
+    expect(missing.json().items.map((group: { id: string }) => group.id)).toContain(group_id)
+    expect((await mark(group_id, await agent(), await markupOf(group_id))).statusCode).toBe(200)
+    const after = await call(app, {
+      method: 'GET',
+      url: '/api/v1/lora/inbox?markup=missing&limit=200',
+      as: owner,
+    })
+    expect(after.json().items.map((group: { id: string }) => group.id)).not.toContain(group_id)
+    const view = await groupView(group_id)
+    expect(view.markup).toMatchObject({ sure: false, not_content: true })
+    // A person's type: no question and not «не контент» any more.
+    const typed = await call(app, {
+      method: 'PATCH',
+      url: `/api/v1/lora/inbox/groups/${group_id}`,
+      as: owner,
+      key: newKey(),
+      ifMatch: view.version,
+      body: { type: 'set' },
+    })
+    expect(typed.json().markup).toMatchObject({ sure: true, not_content: false, question: null })
+    const cleared = await mark(group_id, owner, null, typed.json().version)
+    expect(cleared.statusCode, cleared.body).toBe(200)
+    expect(cleared.json().markup).toBeNull()
+  })
+
+  /** The 5-minute read of Hub, as the work `hub_orders` runs it: Hub's open orders are none. */
+  const fiveMinuteRead = () => readOrders(h.db, freshHub, h.modelId, new AbortController().signal)
+  const reportsOf = async (code: string) => {
+    const { rows } = await h.db.execute<{ n: number }>(sql`
+      SELECT count(*)::int AS n FROM hub_order_reports
+       WHERE model_id = ${h.modelId}::uuid AND order_code = ${code}`)
+    return rows[0]?.n ?? 0
+  }
+  const chooseOrder = async (group: string, code: string) => {
+    const view = await groupView(group)
+    return call(app, {
+      method: 'PATCH',
+      url: `/api/v1/lora/inbox/groups/${group}`,
+      as: owner,
+      key: newKey(),
+      ifMatch: view.version,
+      body: { order_id: code },
+    })
+  }
+  const readyCustom = async (name: string, size: number) => {
+    const path = `${LORA_ROOT}/3. Customs/${name}.mp4`
+    upload(path, size)
+    await scan()
+    const { group_id, draft_id } = await groupOfPath(path)
+    await fetchAll()
+    await makeReady(draft_id)
+    return group_id
+  }
+
+  it('an order Hub already closed takes the files waiting for it, and Hub hears nothing', async () => {
+    const code = `K-${++codes}`
+    fresh.set(code, {
+      ...hubOrderOf(code, { brief: 'Зонт на балконе', duration: '2 минуты' }),
+      pageLabel: 'lora-1',
+      state: 'closed',
+    })
+    const group = await readyCustom('для закрытого заказа', 5201)
+    const chosen = await chooseOrder(group, code)
+    expect(chosen.statusCode, chosen.body).toBe(200)
+    // The 5-minute read replaces Hub's orders: the closed one stays while a group points at it…
+    await fiveMinuteRead()
+    const orders = (await readHubOrders(h.db, h.modelId)).orders
+    expect(orders.find((order) => order.code === code)?.state).toBe('closed')
+    // …and is not an order in production.
+    expect(orders.filter(inProduction).map((order) => order.code)).not.toContain(code)
+    expect((await accept(group)).json()).toMatchObject({ how: 'delivery' })
+    expect(await deliveries(code)).toEqual([{ part: 'video', files: 1 }])
+    expect(await reportsOf(code)).toBe(0)
+    // The order's card: what was ordered, closed in Hub, the delivery «заказ уже закрыт в Hub».
+    const card = await call(app, {
+      method: 'GET',
+      url: `/api/v1/lora/hub-orders/${code}`,
+      as: owner,
+    })
+    expect(card.json()).toMatchObject({
+      status: { word: 'закрыт в Hub' },
+      files: [expect.objectContaining({ report: expect.objectContaining({ state: 'closed' }) })],
+    })
+  })
+
+  it('a cancelled order takes no file', async () => {
+    const code = `K-${++codes}`
+    fresh.set(code, {
+      ...hubOrderOf(code, { brief: 'Отменённый заказ' }),
+      pageLabel: 'lora-1',
+      state: 'cancelled',
+    })
+    const group = await readyCustom('для отменённого заказа', 5202)
+    expect((await chooseOrder(group, code)).statusCode).toBe(404)
+  })
+
+  it('an order closed in Hub between the choice and «Да, это K-…» is accepted the same way', async () => {
+    const order = await newOrder({ brief: 'Фонарик в палатке', duration: '2 минуты' })
+    const group = await readyCustom('фонарик для заказа', 5203)
+    expect((await chooseOrder(group, order.id)).statusCode).toBe(200)
+    fresh.set(order.id, {
+      ...hubOrderOf(order.id, { brief: 'Фонарик в палатке', duration: '2 минуты' }),
+      pageLabel: 'lora-1',
+      state: 'given',
+    })
+    await fiveMinuteRead()
+    expect((await accept(group)).json()).toMatchObject({ how: 'delivery' })
+    expect(await deliveries(order.id)).toEqual([{ part: 'video', files: 1 }])
+    expect(await reportsOf(order.id)).toBe(0)
   })
 
   it('a custom for a hub order is accepted as its delivery, and the hub hears of it', async () => {

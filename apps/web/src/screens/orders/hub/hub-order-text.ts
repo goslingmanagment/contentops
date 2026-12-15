@@ -87,6 +87,10 @@ export function reportWords(
       tone: 'ok',
     }
   }
+  // Recorded for an order Hub had already closed: Hub has its own record, nothing went out.
+  if (report.state === 'closed') {
+    return { text: 'заказ уже закрыт в Hub', tone: 'ok' }
+  }
   if (report.state === 'refused') {
     return { text: report.error ?? 'не записано', tone: 'refused' }
   }

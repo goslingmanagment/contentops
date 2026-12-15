@@ -3,6 +3,7 @@ import {
   AcceptCommandSchema,
   DecideCommandSchema,
   GroupIdsCommandSchema,
+  MarkGroupCommandSchema,
   MergeGroupsCommandSchema,
   RejectGroupCommandSchema,
   SetGroupsTypeCommandSchema,
@@ -35,6 +36,11 @@ import { FileBodySchema } from './media'
 export const InboxQuerySchema = PageQuerySchema.extend({
   /** `active` — «Новое»; `accepted`, `rejected` — «Решённое». */
   state: z.enum(['active', 'accepted', 'rejected']).optional(),
+  /**
+   * `missing` — only groups of «Новое» without a current markup (never marked, or stale after a
+   * new file, a split or a merge): what an agent marks next.
+   */
+  markup: z.enum(['missing']).optional(),
 })
 
 export const InboxAlertQuerySchema = PageQuerySchema.extend({
@@ -88,6 +94,21 @@ export const inboxRoutes = {
     path: '/api/v1/{model}/inbox/groups/{group}/source',
     query: z.object({ file: z.string().optional(), zip: z.string().optional() }),
     response: FileBodySchema,
+  }),
+  /**
+   * The agent's markup (SPEC §6.1, DESIGN §4.8): sure or a question, a reason, «не контент»,
+   * what it checked, what it saw and heard in EVERY file of the group, and the chat it judged by;
+   * `null` clears it. A markup that leaves out a file, or the sound of a video, is refused (422
+   * `markup_incomplete`, `details.missing`). The fields themselves — with `update`. Only an open
+   * group, by its version (`If-Match`); the owner, managers and their agents.
+   */
+  mark: defineRoute({
+    method: 'POST',
+    path: '/api/v1/{model}/inbox/groups/{group}:mark',
+    body: MarkGroupCommandSchema,
+    response: InboxGroupSchema,
+    // Several agents may mark at once: a markup over a newer group is refused (412).
+    versioned: true,
   }),
   decide: defineRoute({
     method: 'POST',

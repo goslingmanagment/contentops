@@ -11,7 +11,7 @@ import {
   ThumbRefSchema,
 } from './common'
 import { FileRoleSchema, MasterFrameSchema, MediaKindSchema } from './files'
-import { ItemIdSchema, ItemTypeSchema } from './item-type'
+import { ItemIdSchema, type ItemType, ItemTypeSchema } from './item-type'
 
 /** Stages of «готовится» (DESIGN §5.3). */
 export const PreparingStageSchema = z.enum([
@@ -80,8 +80,8 @@ export const ReadyNoteSchema = z.discriminatedUnion('kind', [
     order_id: z.string(),
     part: z.string(),
     /**
-     * The order was chosen by itself on the evidence in the hints (SPEC §8.2): a person links it
-     * with «Принять как сдачу» on this group, «Принять N» leaves it alone.
+     * The order was chosen by a rule on the evidence in the hints or by an agent (SPEC §8.2): a
+     * person confirms it with «Да, это K-12» on this group, «Принять N» leaves it alone.
      */
     proposed: z.boolean().optional(),
   }),
@@ -226,6 +226,82 @@ export const OrderCandidateSchema = z.object({
 })
 export type OrderCandidate = z.infer<typeof OrderCandidateSchema>
 
+/**
+ * One thing the agent checked: ✓ when it holds, ◆ when a person should look at it. It may point
+ * at a moment of a video of the group: «3:42» in the panel plays it from there.
+ */
+export const MarkupCheckSchema = z
+  .object({
+    ok: z.boolean(),
+    text: z.string().trim().min(1).max(320),
+    file_key: z.string().min(1).optional(),
+    at_s: z.number().nonnegative().optional(),
+  })
+  .refine((check) => check.at_s === undefined || check.file_key !== undefined, {
+    message: 'Момент — только с файлом',
+    path: ['at_s'],
+  })
+export type MarkupCheck = z.infer<typeof MarkupCheckSchema>
+
+/** A chat message the group was judged by; `action` — what someone did, not a quote. */
+export const MarkupMessageSchema = z.object({
+  author: z.string().trim().min(1).max(80),
+  /** As the chat shows it: «10 дек, 20:56». */
+  at: z.string().trim().max(40),
+  text: z.string().trim().min(1).max(1000),
+  /** «прислала видео»: shown grey, without quotes. */
+  action: z.boolean().optional(),
+})
+export type MarkupMessage = z.infer<typeof MarkupMessageSchema>
+
+/**
+ * What the agent saw and heard in one file of the group: every file is described, so a group
+ * is never judged by its first frames. A video needs both `look` (what happens, start to end)
+ * and `sound` (speech and its language, a name said and when, music, noise or «звука нет»); a
+ * photo may have `look` and has no sound.
+ */
+export const MarkupFileSchema = z.object({
+  file_key: z.string().min(1),
+  look: z.string().trim().max(2000).optional(),
+  sound: z.string().trim().max(1000).optional(),
+})
+export type MarkupFile = z.infer<typeof MarkupFileSchema>
+
+/** Files a markup may describe: a group of a few hundred photos still fits. */
+export const MARKUP_FILES_MAX = 1000
+
+/**
+ * What an agent wrote about a group before a person looked (SPEC §6.1, DESIGN §4.8): it only
+ * proposes, a person decides with one click. The type, title, description, tags and order are
+ * the fields of the group (`inbox.update`), not repeated here. `inbox.mark` takes it without
+ * `by` and `at`; the server sets them.
+ */
+export const MarkupBodySchema = z
+  .object({
+    /** Sure — the group sits under «Похоже на …»; not sure — under «Нужен ответ» with `question`. */
+    sure: z.boolean(),
+    /** «Это заказ K-12?»: required when not sure. */
+    question: z.string().trim().min(1).max(160).nullable(),
+    /** The line of the tile: «ответ на карточку заказа». */
+    reason: z.string().trim().min(1).max(120),
+    /** Not content (a screenshot, a test shot): «Похоже, не контент», «Убрать». */
+    not_content: z.boolean(),
+    checks: z.array(MarkupCheckSchema).max(8),
+    context: z.array(MarkupMessageSchema).max(12),
+    /** Every file of the group (the server refuses a markup that leaves one out). */
+    files: z.array(MarkupFileSchema).max(MARKUP_FILES_MAX),
+  })
+  .refine((markup) => markup.sure || markup.question !== null, {
+    message: 'Без уверенности нужен вопрос',
+    path: ['question'],
+  })
+export type MarkupBody = z.infer<typeof MarkupBodySchema>
+
+export const InboxMarkupSchema = MarkupBodySchema.and(
+  z.object({ by: ActorRefSchema, at: InstantSchema }),
+)
+export type InboxMarkup = z.infer<typeof InboxMarkupSchema>
+
 /** A group of «Приехало»: one pack from Я.Диск or one web upload. */
 export const InboxGroupSchema = z.object({
   id: z.string(),
@@ -277,6 +353,11 @@ export const InboxGroupSchema = z.object({
    * «Загрузить заново» after ▲ goes to the same object.
    */
   target_item: ItemIdSchema.nullable(),
+  /**
+   * The agent's markup (`inbox.mark`), only while it holds for the files of the group: a new
+   * file, a split or a merge since makes it stale, and it is `null` until the agent marks again.
+   */
+  markup: InboxMarkupSchema.nullable().optional(),
   version: RecordVersionSchema,
 })
 export type InboxGroup = z.infer<typeof InboxGroupSchema>
@@ -298,6 +379,47 @@ export function inboxSectionOf(state: DraftState): InboxSection | null {
   }
 }
 
+/**
+ * Where a group sits in «Новое» (DESIGN §4.8): «Нужен ответ» — ◆, ▲ and a markup that is not
+ * sure; «Похоже на …» — a ready group by its type, «Похоже, не контент» — marked so;
+ * «Готовится». The server sorts by it, so a page never mixes the order of the sections.
+ */
+export const IntakePlaceSchema = z.union([
+  z.literal('decision'),
+  ItemTypeSchema,
+  z.literal('not_content'),
+  z.literal('preparing'),
+])
+export type IntakePlace = z.infer<typeof IntakePlaceSchema>
+
+/** The order of the sections of «Новое». */
+export const INTAKE_PLACES: readonly IntakePlace[] = [
+  'decision',
+  'custom',
+  'ppv',
+  'set',
+  'sexting',
+  'fyp',
+  'life',
+  'raw',
+  'promo',
+  'not_content',
+  'preparing',
+]
+
+export function intakePlaceOf(group: {
+  state: DraftState
+  fields: { type: ItemType | null }
+  markup?: { sure: boolean; not_content: boolean } | null | undefined
+}): IntakePlace | null {
+  const section = inboxSectionOf(group.state)
+  if (section !== 'ready') return section
+  const markup = group.markup
+  if (markup && !markup.sure) return 'decision'
+  if (markup?.not_content) return 'not_content'
+  return group.fields.type ?? 'decision'
+}
+
 /** `GET /api/v1/<model>/inbox`, a page at a time (`cursor`, `limit`). */
 export const InboxListSchema = z.object({
   items: z.array(InboxGroupSchema),
@@ -310,6 +432,8 @@ export const InboxListSchema = z.object({
       decision: z.int().nonnegative(),
       ready: z.int().nonnegative(),
       preparing: z.int().nonnegative(),
+      /** By place (`intakePlaceOf`): the numbers of «Нужен ответ» and «Похоже на …». */
+      places: z.record(z.string(), z.int().nonnegative()).optional(),
     })
     .optional(),
   disk_checked_at: InstantSchema.nullable(),

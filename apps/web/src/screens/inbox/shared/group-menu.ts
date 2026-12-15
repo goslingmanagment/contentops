@@ -12,6 +12,8 @@ export interface GroupMenuHandlers {
   merge: (group: InboxGroup, other: InboxGroup) => void
   download: (group: InboxGroup) => void
   reject: () => void
+  /** Видео группы включены этим человеком: без этого «Принять» серым (DESIGN §4.8). */
+  watched: (group: InboxGroup) => boolean
 }
 
 /**
@@ -25,7 +27,8 @@ export function groupMenu(
   handlers: GroupMenuHandlers,
 ): ItemMenuModel {
   const model = draftActionsOf(group)
-  const canAccept = model.primary.kind === 'accept' && model.primary.enabled
+  const canAccept =
+    model.primary.kind === 'accept' && model.primary.enabled && handlers.watched(group)
   const mergeWith: MenuAction[] = others
     .filter((other) => other.id !== group.id && canMergeGroups([group, other]))
     .slice(0, MERGE_CHOICES)

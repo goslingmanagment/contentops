@@ -2,7 +2,7 @@ import type { Db } from '@contentops/db'
 import { type HubCustomOrder, isHubError } from '@contentops/hub'
 import { sql } from 'drizzle-orm'
 import type { ModelScope } from '../context'
-import { readHubOrders } from './view'
+import { HUB_DONE, readHubOrders } from './view'
 import { type HubOrdersClientFactory, modelMapping, modelOfOrder } from './work'
 import { ENDED } from './writes'
 
@@ -12,7 +12,8 @@ const FRESH_MS = 10_000
 /**
  * A `K-<n>` the last read of Hub does not have yet. The orders are read every 5 minutes, and a
  * person links a file to an order recorded a minute ago: it is asked of Hub by its code at once,
- * outside any transaction, and added to the read when it is this model's and not ended. Hub away,
+ * outside any transaction, and added to the read when it is this model's and not cancelled (one
+ * given or closed in Hub still takes the files waiting for it, SPEC §8.2). Hub away,
  * an unknown code or another model's order — the read stays as it was, and the command answers
  * «нет в последнем чтении Hub» as before.
  */
@@ -37,7 +38,8 @@ export async function freshHubOrder(
     if (isHubError(error) || (error instanceof Error && error.name === 'TimeoutError')) return
     throw error
   }
-  if (!found || ENDED.includes(found.state)) return
+  // Given or closed in Hub, it still takes the files waiting for it; cancelled takes none.
+  if (!found || (ENDED.includes(found.state) && !HUB_DONE.includes(found.state))) return
   if (modelOfOrder(found, await modelMapping(db)) !== model.id) return
   await db.execute(sql`
     UPDATE hub_order_reads

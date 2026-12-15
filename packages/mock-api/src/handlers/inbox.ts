@@ -183,6 +183,7 @@ function decide(model: ModelWorld, record: InboxRecord, command: DecideCommand) 
       return
     case 'what_is_it':
       group.fields.type = command.type
+      personTyped(group)
       makeReady(group, record.ready_note)
       return
     case 'cross_model':
@@ -223,14 +224,22 @@ function decide(model: ModelWorld, record: InboxRecord, command: DecideCommand) 
   }
 }
 
+/** A person's type wins over the agent's markup (SPEC §6.1): no question, not «не контент». */
+function personTyped(group: InboxGroup) {
+  if (group.markup) {
+    group.markup = { ...group.markup, sure: true, not_content: false, question: null }
+  }
+}
+
 export function inboxHandlers(): BoundRoute[] {
   return [
-    bind(inboxRoutes.list, 'staff', ({ model, state, query }) =>
-      listVisibleTo(
-        state.principal,
-        inboxList(model(), state.clock.now(), query.state ?? 'active'),
-      ),
-    ),
+    bind(inboxRoutes.list, 'staff', ({ model, state, query }) => {
+      const list = inboxList(model(), state.clock.now(), query.state ?? 'active')
+      // `?markup=missing`: what an agent marks next.
+      const items =
+        query.markup === 'missing' ? list.items.filter((group) => !group.markup) : list.items
+      return listVisibleTo(state.principal, { ...list, items })
+    }),
     bind(
       inboxRoutes.get,
       'staff',
@@ -244,6 +253,20 @@ export function inboxHandlers(): BoundRoute[] {
       const record = inboxRecord(context.model(), context.params.group)
       context.requireVersion(record.group.version, Object.keys(context.body)[0])
       record.group.fields = { ...record.group.fields, ...context.body }
+      if (context.body.type && context.state.actor.type === 'person') personTyped(record.group)
+      record.group.version += 1
+      return visibleTo(context.state.principal, record.group)
+    }),
+    bind(inboxRoutes.mark, 'staff', (context) => {
+      const record = inboxRecord(context.model(), context.params.group)
+      context.requireVersion(record.group.version, 'markup')
+      const state = record.group.state.kind
+      if (state === 'accepted' || state === 'rejected') {
+        throw rule('accept_blocked', 'Группа уже решена')
+      }
+      record.group.markup = context.body
+        ? { ...context.body, by: context.state.actor, at: context.state.clock.now() }
+        : null
       record.group.version += 1
       return visibleTo(context.state.principal, record.group)
     }),
@@ -310,6 +333,13 @@ export function inboxHandlers(): BoundRoute[] {
       const results = context.body.group_ids.map((id) => {
         const record = model.inbox.find((candidate) => candidate.group.id === id)
         if (!record) return { id, ok: false, code: 'not_found' }
+        // «Другое…» у готовой группы: тип меняется, разметка уступает человеку.
+        if (record.group.state.kind === 'ready') {
+          record.group.fields = { ...record.group.fields, type: context.body.type }
+          personTyped(record.group)
+          record.group.version += 1
+          return { id, ok: true, code: null }
+        }
         if (
           record.group.state.kind !== 'decision' ||
           record.group.state.decision !== 'what_is_it'
@@ -317,6 +347,7 @@ export function inboxHandlers(): BoundRoute[] {
           return { id, ok: false, code: 'accept_blocked' }
         }
         decide(model, record, { decision: 'what_is_it', type: context.body.type })
+        personTyped(record.group)
         return { id, ok: true, code: null }
       })
       return { results }
@@ -330,6 +361,8 @@ export function inboxHandlers(): BoundRoute[] {
         first.group.files.push(...other.group.files)
         model.inbox = model.inbox.filter((candidate) => candidate !== other)
       }
+      // Разметка писалась для других файлов: агент разметит заново (SPEC §6.1).
+      first.group.markup = null
       first.group.file_count = first.group.files.length
       first.group.size_bytes = first.group.files.reduce((sum, file) => sum + file.size_bytes, 0)
       relabel(first.group)
@@ -350,6 +383,7 @@ export function inboxHandlers(): BoundRoute[] {
         new Set(context.body.file_keys),
         record.group.fields.type,
       )
+      record.group.markup = null
       return part.group
     }),
     bind(inboxRoutes.reject, 'staff', (context) => {

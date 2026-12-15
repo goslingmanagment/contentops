@@ -1,7 +1,7 @@
 import { instantMs } from '@contentops/contracts/clock'
 import type { Instant } from '@contentops/contracts/domain/common'
 import type { InboxGroup, InboxList, PreparingStage } from '@contentops/contracts/domain/inbox'
-import { inboxSectionOf } from '@contentops/contracts/domain/inbox'
+import { INTAKE_PLACES, inboxSectionOf, intakePlaceOf } from '@contentops/contracts/domain/inbox'
 import { formatPercent } from '@contentops/contracts/format'
 import { notFound } from '../domain-error'
 import type { InboxRecord, ModelWorld } from '../fixtures/world-types'
@@ -52,7 +52,11 @@ export function inboxRecord(model: ModelWorld, id: string): InboxRecord {
   return record
 }
 
-const SECTION_ORDER = { decision: 0, ready: 1, preparing: 2 } as const
+/** Place of a group in «Новое»: sections in their order (DESIGN §4.8), the rest after. */
+function rankOf(group: InboxGroup): number {
+  const place = intakePlaceOf(group)
+  return place === null ? INTAKE_PLACES.length : INTAKE_PLACES.indexOf(place)
+}
 
 export function inboxList(
   model: ModelWorld,
@@ -66,14 +70,10 @@ export function inboxList(
       if (filter === 'active') return inboxSectionOf(group.state) !== null
       return group.state.kind === filter
     })
-    .sort((left, right) => {
-      const leftSection = inboxSectionOf(left.state)
-      const rightSection = inboxSectionOf(right.state)
-      const bySection =
-        (leftSection ? SECTION_ORDER[leftSection] : 3) -
-        (rightSection ? SECTION_ORDER[rightSection] : 3)
-      return bySection || right.arrived_at.localeCompare(left.arrived_at)
-    })
+    .sort(
+      (left, right) =>
+        rankOf(left) - rankOf(right) || right.arrived_at.localeCompare(left.arrived_at),
+    )
   return {
     items: visible,
     next_cursor: null,

@@ -13,7 +13,7 @@ import { instant } from '../commands'
 import type { Actor, ModelScope } from '../context'
 import { ApiProblem } from '../errors'
 import { itemFiles, type PartFile, sourceTimeOf } from '../orders/writes'
-import { deliveryExcerpt, readHubOrders, wantsOf } from './view'
+import { deliveryExcerpt, HUB_DONE, readHubOrders, wantsOf } from './view'
 import { enqueueHubOrders } from './work'
 
 /**
@@ -29,6 +29,7 @@ const PART_WORD: Record<OrderPartKind, string> = { video: 'видео', photos: 
 /** The author of ContentOps' lines in the hub's messages of the order. */
 const AUTHOR = 'ContentOps'
 const NOT_IN_HUB = 'Сдача не дошла до Hub — отзывать там нечего'
+const CLOSED_IN_HUB = 'Заказ уже закрыт в Hub — отзывать там нечего'
 
 /** The hub's name of a delivery and of a retraction: ContentOps' own row id. */
 export const deliveryEventRef = (id: string) => `contentops:delivery:${id}`
@@ -171,8 +172,11 @@ export async function linkHubDelivery(
 ): Promise<void> {
   await lockCode(tx, model, code)
   const order = await orderOf(tx, model, code)
-  if (ENDED.includes(order.state)) {
-    throw new ApiProblem('order_closed', `Не выполнено: заказ ${code} уже отдан или закрыт`)
+  // Given or closed in Hub (SPEC §8.2): the delivery is recorded here, and Hub — which has its own
+  // record of it — hears nothing. Cancelled takes no file.
+  const done = HUB_DONE.includes(order.state)
+  if (ENDED.includes(order.state) && !done) {
+    throw new ApiProblem('order_closed', `Не выполнено: заказ ${code} отменён`)
   }
   const item = await findItem(tx, model, body.item_id)
   if (item.type !== 'CUS') {
@@ -242,23 +246,24 @@ export async function linkHubDelivery(
       RETURNING id`)
     const deliveryId = inserted[0]?.id
     if (!deliveryId) throw new Error('delivery insert returned nothing')
-    await addReport(tx, model, {
-      code,
-      deliveryId,
-      kind: 'delivery',
-      body: {
-        action: 'delivery',
-        eventRef: deliveryEventRef(deliveryId),
-        message: {
-          ...(messageRef ? { telegramRef: messageRef } : {}),
-          at: deliveredAt,
-          author: AUTHOR,
-          excerpt: deliveryExcerpt(itemId, part, chosen.length),
+    if (!done)
+      await addReport(tx, model, {
+        code,
+        deliveryId,
+        kind: 'delivery',
+        body: {
+          action: 'delivery',
+          eventRef: deliveryEventRef(deliveryId),
+          message: {
+            ...(messageRef ? { telegramRef: messageRef } : {}),
+            at: deliveredAt,
+            author: AUTHOR,
+            excerpt: deliveryExcerpt(itemId, part, chosen.length),
+          },
+          part,
+          complete,
         },
-        part,
-        complete,
-      },
-    })
+      })
     linked.push(`${PART_WORD[part]}${complete ? '' : ' (не вся часть)'}`)
     await logAction(tx, {
       modelId: model.id,
@@ -273,7 +278,7 @@ export async function linkHubDelivery(
       },
     })
   }
-  if (linked.length > 0) await enqueueHubOrders(tx, model.id, `link:${requestId}`)
+  if (linked.length > 0 && !done) await enqueueHubOrders(tx, model.id, `link:${requestId}`)
 }
 
 /**
@@ -290,7 +295,7 @@ export async function retractHubDelivery(
   requestId: string,
 ): Promise<void> {
   await lockCode(tx, model, code)
-  await orderOf(tx, model, code)
+  const order = await orderOf(tx, model, code)
   const isUuid = /^[0-9a-f-]{36}$/i.test(deliveryId)
   const { rows } = isUuid
     ? await tx.execute<{
@@ -339,7 +344,10 @@ export async function retractHubDelivery(
       reason: body.reason.slice(0, 500),
       message: { at: new Date().toISOString(), author: AUTHOR, excerpt: excerpt.slice(0, 500) },
     },
-    ...(report?.state === 'refused' || retracts === null ? { refusal: NOT_IN_HUB } : {}),
+    // A delivery Hub never had (refused, or recorded for an order Hub had closed) is not there.
+    ...(!report || report.state === 'refused' || retracts === null
+      ? { refusal: HUB_DONE.includes(order.state) ? CLOSED_IN_HUB : NOT_IN_HUB }
+      : {}),
   })
   await logAction(tx, {
     modelId: model.id,

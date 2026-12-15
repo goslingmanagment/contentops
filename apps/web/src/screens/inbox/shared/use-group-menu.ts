@@ -1,9 +1,12 @@
 import type { InboxGroup } from '@contentops/contracts'
 import type { ItemMenuModel } from '@contentops/ui/components/item-menu'
 import { type RefObject, useCallback } from 'react'
+import { useSession } from '@/data/session'
 import { draftActionsOf } from '../panel/draft-actions'
 import type { DraftPanelHandle } from '../panel/draft-panel'
+import { videoCount } from './draft-cover'
 import { groupMenu } from './group-menu'
+import { readPlayed } from './played-videos'
 import type { IntakeActions } from './use-intake-actions'
 
 /** Меню исчезает за 120 мс (§7.8) и в конце возвращает фокус своей кнопке. */
@@ -27,6 +30,7 @@ export function useGroupMenu(
   actions: IntakeActions,
   panelRef: RefObject<DraftPanelHandle | null>,
 ): (group: InboxGroup) => ItemMenuModel {
+  const person = useSession().data?.person.id
   return useCallback(
     (group: InboxGroup) =>
       groupMenu(group, groups, {
@@ -36,7 +40,8 @@ export function useGroupMenu(
         merge: (target, other) => actions.merge([target.id, other.id]),
         download: (target) => actions.download(target),
         reject: afterMenuCloses(() => panelRef.current?.reject()),
+        watched: (target) => readPlayed(person, target.id).size >= videoCount(target),
       }),
-    [actions, groups, panelRef],
+    [actions, groups, panelRef, person],
   )
 }

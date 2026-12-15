@@ -8,7 +8,12 @@ import {
 } from '@contentops/contracts'
 import { Button } from '@contentops/ui/components/button'
 import { Input } from '@contentops/ui/components/input'
-import { Popover, PopoverContent, PopoverTrigger } from '@contentops/ui/components/popover'
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverTrigger,
+} from '@contentops/ui/components/popover'
 import { RadioGroup, RadioGroupItem } from '@contentops/ui/components/radio-group'
 import { Thumb } from '@contentops/ui/components/thumb'
 import { cn } from '@contentops/ui/lib/utils'
@@ -28,6 +33,8 @@ interface ExtendPopoverProps {
   /** Куда деть фокус после закрытия; по умолчанию — на кнопку, которая открыла. */
   onCloseAutoFocus?: (event: Event) => void
   onExtend: (itemId: ItemId, role: ExtendRole) => void
+  /** Всплывашка открывается из меню «⋯»: элемент только держит место, а не открывает её. */
+  anchorOnly?: boolean
   children: ReactNode
 }
 
@@ -41,11 +48,16 @@ export function ExtendPopover({
   onOpenChange,
   onCloseAutoFocus,
   onExtend,
+  anchorOnly = false,
   children,
 }: ExtendPopoverProps) {
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger asChild>{children}</PopoverTrigger>
+      {anchorOnly ? (
+        <PopoverAnchor asChild>{children}</PopoverAnchor>
+      ) : (
+        <PopoverTrigger asChild>{children}</PopoverTrigger>
+      )}
       <PopoverContent align="start" className="w-90 gap-3" onCloseAutoFocus={onCloseAutoFocus}>
         {open ? (
           <ExtendForm

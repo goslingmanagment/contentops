@@ -377,6 +377,13 @@ const WORDING: Record<string, Wording> = {
     tail: (after) => quoted(after.get('Где')),
   },
   'inbox.update': { verb: 'изменил', rest: 'черновик «{subject}»', noun: 'правка черновика' },
+  // The agent's markup (SPEC §6.1): sure — its reason, not sure — its question.
+  'inbox.mark': {
+    verb: 'разметил',
+    rest: '«{subject}»',
+    noun: 'разметка группы',
+    tail: (after) => quoted(after.get('Разметка')),
+  },
   'inbox.files': {
     verb: 'изменил',
     rest: 'роли и порядок файлов «{subject}»',
