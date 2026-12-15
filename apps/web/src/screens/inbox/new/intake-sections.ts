@@ -1,13 +1,20 @@
-import { type InboxGroup, type InboxSection, inboxSectionOf } from '@contentops/contracts'
+import {
+  INTAKE_PLACES,
+  type InboxGroup,
+  type IntakePlace,
+  type ItemType,
+  intakePlaceOf,
+} from '@contentops/contracts'
 
 /**
- * Группы «Нового» по тому, что делать (DESIGN §4.8): «Нужно решение» (◆ и ▲), «Готово»,
- * «Готовится». Внутри — новые сверху, по времени приезда, как сортирует и сервер: решённая
- * группа, оставшись в своём разделе, остаётся и на своём месте.
+ * Группы «Нового» по тому, что делать (DESIGN §4.8): «Нужен ответ» (◆, ▲ и вопрос агента),
+ * «Похоже на кастомы», «Похоже на PPV» … по типу, «Похоже, не контент», «Готовится». Внутри —
+ * новые сверху, по времени приезда, как сортирует и сервер: решённая группа, оставшись в
+ * своём разделе, остаётся и на своём месте.
  */
 
 export interface IntakeSection {
-  key: InboxSection
+  key: IntakePlace
   title: string
   /** У «Готовится» числа нет. */
   counted: boolean
@@ -24,7 +31,7 @@ export interface IntakeSection {
 }
 
 /** Раздел, в котором группу увидели первой; пока человек на экране, она из него не уходит. */
-export type SectionPins = Map<string, InboxSection>
+export type SectionPins = Map<string, IntakePlace>
 
 /**
  * Запоминает раздел каждой новой группы (§1.7, §4.8): после «Этот заказ» или «Тип ▾»
@@ -33,34 +40,59 @@ export type SectionPins = Map<string, InboxSection>
  */
 export function pinSections(pins: SectionPins, groups: readonly InboxGroup[]): SectionPins {
   for (const group of groups) {
-    const section = inboxSectionOf(group.state)
-    if (section !== null && !pins.has(group.id)) {
-      pins.set(group.id, section)
+    const place = intakePlaceOf(group)
+    if (place !== null && !pins.has(group.id)) {
+      pins.set(group.id, place)
     }
   }
   return pins
 }
 
-const SECTIONS: readonly { key: InboxSection; title: string; counted: boolean }[] = [
-  { key: 'decision', title: 'Нужно решение', counted: true },
-  { key: 'ready', title: 'Готово', counted: true },
-  { key: 'preparing', title: 'Готовится', counted: false },
-]
+const TYPE_TITLE: Record<ItemType, string> = {
+  custom: 'Похоже на кастомы',
+  ppv: 'Похоже на PPV',
+  set: 'Похоже на сеты',
+  sexting: 'Похоже на секстинг',
+  fyp: 'Похоже на FYP',
+  life: 'Похоже на лайф',
+  raw: 'Похоже на сырьё',
+  promo: 'Похоже на промо',
+}
+
+function titleOf(place: IntakePlace): string {
+  switch (place) {
+    case 'decision':
+      return 'Нужен ответ'
+    case 'not_content':
+      return 'Похоже, не контент'
+    case 'preparing':
+      return 'Готовится'
+    default:
+      return TYPE_TITLE[place]
+  }
+}
 
 export function buildSections(
   groups: readonly InboxGroup[],
-  pins: ReadonlyMap<string, InboxSection> = new Map(),
-  totals: Readonly<Record<InboxSection, number>> | null = null,
+  pins: ReadonlyMap<string, IntakePlace> = new Map(),
+  totals: Readonly<Partial<Record<string, number>>> | null = null,
 ): IntakeSection[] {
   const result: IntakeSection[] = []
   let start = 0
-  for (const section of SECTIONS) {
+  for (const key of INTAKE_PLACES) {
     const inSection = groups
-      .filter((group) => (pins.get(group.id) ?? inboxSectionOf(group.state)) === section.key)
+      .filter((group) => (pins.get(group.id) ?? intakePlaceOf(group)) === key)
       .toSorted((left, right) => right.arrived_at.localeCompare(left.arrived_at))
     if (inSection.length > 0) {
-      const total = Math.max(inSection.length, totals?.[section.key] ?? 0)
-      result.push({ ...section, groups: inSection, start, total })
+      const total = Math.max(inSection.length, totals?.[key] ?? 0)
+      result.push({
+        key,
+        title: titleOf(key),
+        counted: key !== 'preparing',
+        groups: inSection,
+        start,
+        total,
+      })
       start += inSection.length
     }
   }
@@ -97,7 +129,7 @@ export function nextAfterRemoval(
 }
 
 /**
- * Следующая группа, где нужен человек (§7.8): ◆, ▲ или «готово» — после этой, а если
+ * Следующая группа, где нужен человек (§7.8): ◆, ▲ или готовая — после этой, а если
  * дальше таких нет, то первая перед ней. «Готовится» пропускается.
  */
 export function nextNeedingPerson(
@@ -106,7 +138,7 @@ export function nextNeedingPerson(
 ): InboxGroup | undefined {
   const index = groups.findIndex((group) => group.id === fromId)
   const needs = (group: InboxGroup) =>
-    group.id !== fromId && group.state.kind !== 'preparing' && inboxSectionOf(group.state) !== null
+    group.id !== fromId && group.state.kind !== 'preparing' && intakePlaceOf(group) !== null
   return groups.slice(index + 1).find(needs) ?? groups.slice(0, Math.max(0, index)).find(needs)
 }
 

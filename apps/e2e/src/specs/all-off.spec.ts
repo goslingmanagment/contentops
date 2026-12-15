@@ -45,10 +45,11 @@ test('«всё выключено»: загрузить, принять, най�
   await panel.getByRole('textbox', { name: 'Название', exact: true }).blur()
   await expect(page.getByRole('status').filter({ hasText: 'Сохранено' })).toBeVisible()
   await expect(panel.getByRole('heading', { name: title })).toBeVisible()
-  // The photo becomes its own master in `worker-image`; until then «Принять» waits.
-  await expect(panel.getByRole('button', { name: 'Принять' })).toBeEnabled({ timeout: 60_000 })
-  await panel.getByRole('button', { name: 'Принять' }).click()
-  const accepted = page.getByRole('status').filter({ hasText: /Принято → SET-\d+/ })
+  // The photo becomes its own master in `worker-image`; until then «Положить в Сеты» waits.
+  const place = panel.getByRole('button', { name: 'Положить в Сеты' })
+  await expect(place).toBeEnabled({ timeout: 60_000 })
+  await place.click()
+  const accepted = page.getByRole('status').filter({ hasText: /В библиотеке: SET-\d+/ })
   await expect(accepted).toBeVisible()
   const id = /SET-\d+/.exec((await accepted.textContent()) ?? '')?.[0] as string
 

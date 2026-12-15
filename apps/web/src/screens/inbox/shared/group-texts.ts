@@ -4,6 +4,7 @@ import {
   type DraftHint,
   type DraftState,
   formatBytes,
+  formatDuration,
   formatNumber,
   formatPercent,
   formatWhen,
@@ -41,10 +42,46 @@ function sizeOf(group: InboxGroup): number | null {
   return total !== null && total > 0 ? total : null
 }
 
+/** Куда «Положить»: «в Кастомы» — в кнопке панели и в ссылке раздела «Похоже на кастомы». */
+export const DESTINATION: Record<ItemType, string> = {
+  custom: 'в Кастомы',
+  ppv: 'в PPV',
+  set: 'в Сеты',
+  sexting: 'в Секстинги',
+  fyp: 'в FYP',
+  life: 'в Лайф',
+  raw: 'в Сырьё',
+  promo: 'в Промо',
+}
+
+/**
+ * Что в группе (DESIGN §4.8): «1 видео · 5:40», «8 видео и 28 фото», «22 фото». Архив, пока
+ * качается, файлов не знает — тогда пусто.
+ */
+export function compositionLine(group: InboxGroup): string {
+  const videos = videoCountOf(group)
+  const photos = group.file_count - videos
+  if (videos === 1 && photos === 0) {
+    const duration = group.files.find((file) => file.media === 'video')?.duration_s
+    return duration ? `1 видео · ${formatDuration(duration)}` : '1 видео'
+  }
+  return [
+    videos > 0 ? `${formatNumber(videos)} видео` : null,
+    photos > 0 ? `${formatNumber(photos)} фото` : null,
+  ]
+    .filter((part) => part !== null)
+    .join(' и ')
+}
+
+function videoCountOf(group: InboxGroup): number {
+  return group.video_count ?? group.files.filter((file) => file.media === 'video').length
+}
+
+/** Шапка панели: что в группе, когда приехала, сколько весит. */
 export function metaLine(group: InboxGroup, now: Instant): string {
   const size = sizeOf(group)
   return [
-    group.fields.type ? TYPE_WORD[group.fields.type] : null,
+    compositionLine(group) || null,
     formatWhen(group.arrived_at, now),
     size === null ? null : formatBytes(size),
   ]
@@ -121,8 +158,9 @@ export function errorPhrase(error: DraftErrorKind, detail: string, source = 'Я.
 }
 
 /**
- * Что «готово» добавляет после слова (§5.3). На плитке и в строке — коротко: там решает
- * судьба группы, и слово должно влезть целиком («исправление CUS-195»).
+ * Что сказать о готовой группе (§5.3). На плитке и в строке — коротко: там решает судьба
+ * группы, и слово должно влезть целиком («исправление CUS-195»). Слова «готово» нет: файлы
+ * ещё не в Библиотеке.
  */
 function readyDetail(
   note: ReadyNote,
@@ -133,7 +171,9 @@ function readyDetail(
     case 'extends':
       return `дополнит ${note.item_id}`
     case 'order_part':
-      return `часть заказа: ${note.part}`
+      return note.proposed
+        ? `похоже на заказ${/^K-\d+$/.test(note.order_id) ? ` ${note.order_id}` : ''}`
+        : `часть заказа: ${note.part}`
     case 'fix_of':
       return `${detailed ? 'похоже на исправление' : 'исправление'} ${note.item_id}`
     case 'promo':
@@ -176,10 +216,16 @@ export function groupStateView(
         progress: state.progress === null ? null : Math.round(state.progress * 100),
       }
     case 'ready': {
-      const detail = readyDetail(state.note, channelName, detailed)
+      // Разметка агента (SPEC §6.1): уверен — причина серым, не уверен — ◆ с вопросом.
+      const markup = group.markup
+      if (markup && !markup.sure && markup.question) {
+        return { sign: 'turn', text: markup.question, progress: null }
+      }
       const changed = group.hints.some((hint) => hint.kind === 'changed_after_snapshot')
-      const head = detailed ? ['готово', detail] : [detail ?? 'готово']
-      const words = [...head, changed ? 'изменён после снимка' : null]
+      const head = markup
+        ? markup.reason
+        : (readyDetail(state.note, channelName, detailed) ?? fromWhere(group))
+      const words = [head, changed ? 'изменён после снимка' : null]
       return { sign: null, text: words.filter(Boolean).join(' · '), progress: null }
     }
     case 'decision': {
@@ -204,6 +250,11 @@ export function groupStateView(
     case 'rejected':
       return { sign: null, text: 'отклонено', progress: null }
   }
+}
+
+/** Откуда группа, когда больше сказать нечего: «из раздела 3. Customs», «загружено через браузер». */
+function fromWhere(group: InboxGroup): string {
+  return group.uploaded_by ? 'загружено через браузер' : `из раздела ${group.root}`
 }
 
 /** Подсказка одной строкой (вид «Список»): при нехватке места обрезается первой. */

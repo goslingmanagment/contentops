@@ -41,6 +41,11 @@ export const ERROR_CODES = [
   /** A handoff was prepared again: the newer preparation replaced it. */
   'handoff_replaced',
   'number_not_issued',
+  /**
+   * `inbox.mark` without every file of the group, or a video without its look and sound:
+   * `details.missing` — the file keys and what each lacks.
+   */
+  'markup_incomplete',
   /** Type change or removal while plan rows, placements, deliveries or promo point at it. */
   'item_in_use',
   /**
@@ -85,6 +90,7 @@ export const HTTP_STATUS_BY_CODE: Record<ErrorCode, number> = {
   handoff_not_ready: 422,
   handoff_replaced: 422,
   number_not_issued: 422,
+  markup_incomplete: 422,
   item_in_use: 422,
   publication_refused: 422,
   publication_blocked: 422,

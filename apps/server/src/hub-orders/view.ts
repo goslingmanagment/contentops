@@ -135,6 +135,13 @@ function statusOf(order: HubCustomOrder, pending: number, now: Instant): StatusW
         ? { sign: 'trouble', word: 'просрочено', detail: `сдано частично · ${late}` }
         : { sign: null, word: 'сдано частично', detail: order.stateNote }
       break
+    // Kept in the read only for the files still waiting in «Приехало» (SPEC §8.2).
+    case 'given':
+      status = { sign: 'done', word: 'отдан фану', detail: 'заказ уже закрыт в Hub' }
+      break
+    case 'closed':
+      status = { sign: 'done', word: 'закрыт в Hub', detail: null }
+      break
     default:
       status = late
         ? { sign: 'trouble', word: 'просрочено', detail: late }
@@ -204,6 +211,15 @@ async function deliveriesOf(q: Queryable, modelId: string, codes: readonly strin
            WHERE model_id = ${modelId}::uuid AND delivery_id = ANY(${sql.param(ids)}::uuid[])`)
   return { deliveries: rows, reports: new Map(reports.map((row) => [row.delivery_id, row])) }
 }
+
+/**
+ * Given to the fan or closed in Hub: still takes the files that wait for it in «Приехало» (SPEC
+ * §8.2), and Hub — which has its own record of that delivery — hears nothing of them.
+ */
+export const HUB_DONE: readonly string[] = ['given', 'closed']
+
+/** A delivery of an order Hub had already closed: Hub has its own record, nothing went out. */
+const CLOSED_IN_HUB: HubReport = { state: 'closed', at: null, error: null, unchanged: false }
 
 function reportView(row: ReportRow | undefined): HubReport | null {
   if (!row) return null
@@ -333,7 +349,9 @@ export async function hubOrderViews(
           }
         : null,
       archive_order: null,
-      report: reportView(reports.get(row.id)),
+      // Recorded for an order Hub had already given or closed: nothing was sent, nothing missing.
+      report:
+        reportView(reports.get(row.id)) ?? (HUB_DONE.includes(order.state) ? CLOSED_IN_HUB : null),
       retraction_report: row.retraction_id ? reportView(reports.get(row.retraction_id)) : null,
     }))
     const archiveAddress = archive.get(order.code) ?? null

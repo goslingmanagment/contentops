@@ -4,9 +4,13 @@ import {
   type DraftFile,
   type DraftHint,
   type DraftState,
+  INTAKE_PLACES,
   type InboxGroup,
   type InboxList,
+  type InboxMarkup,
   inboxSectionOf,
+  intakePlaceOf,
+  type MarkupBody,
   type OrderCandidate,
 } from '@contentops/contracts/domain/inbox'
 import type { ItemType } from '@contentops/contracts/domain/item-type'
@@ -86,8 +90,16 @@ interface GroupRow extends Record<string, unknown> {
   /** «Похоже на исправление CUS-195»: the custom of the order and its open revision. */
   fix_item_public: string | null
   fix_revision_id: string | null
-  /** The order of the group was chosen by the rule, not by a person (SPEC §8.2). */
+  /** The order of the group was chosen by the rule or an agent, not by a person (SPEC §8.2). */
   order_proposed: boolean
+  /** The agent's markup (`inbox.mark`) and the open drafts it was written for. */
+  markup: MarkupBody | null
+  markup_drafts: string[] | null
+  markup_at: string | null
+  markup_by: string | null
+  markup_name: string | null
+  markup_kind: 'human' | 'agent' | null
+  markup_gender: 'f' | 'm' | null
   row_version: string
   discovered_at: string
   source_kind: values.SourceKind
@@ -154,6 +166,8 @@ interface FileRow extends Record<string, unknown> {
   position: string
   thumb_generation: string | null
   shot_at: string | null
+  /** Of a video: its probe, else its preview (`rendition_artifacts.duration_ms`). */
+  duration_ms: number | null
   uploader_id: string | null
   uploader_name: string | null
   uploader_kind: 'human' | 'agent' | null
@@ -518,7 +532,8 @@ function fileOf(model: string, draft: FileRow): DraftFile {
     role_label: position ? `${ROLE_LABEL[role]} ${position}` : ROLE_LABEL[role],
     media: video ? 'video' : 'photo',
     position,
-    duration_s: null,
+    duration_s:
+      video && draft.duration_ms !== null ? Math.round(Number(draft.duration_ms) / 100) / 10 : null,
     size_bytes: Number(draft.byte_size ?? 0),
     thumb: {
       key: `draft:${draft.id}`,
@@ -635,6 +650,7 @@ function view(
     candidates: extras.candidates,
     archive_entries: null,
     target_item: drafts.find((draft) => draft.target_public_id)?.target_public_id ?? null,
+    markup: state.kind === 'accepted' || state.kind === 'rejected' ? null : markupOf(group, drafts),
     frame_choices:
       state.kind === 'decision' && state.decision === 'which_frame'
         ? (extras.frames ?? null)
@@ -668,21 +684,26 @@ const GROUP_COLUMNS = sql`
   EXISTS (SELECT 1 FROM inbox_draft_candidates c
             JOIN inbox_drafts x ON x.model_id = c.model_id AND x.id = c.draft_id
            WHERE c.model_id = g.model_id AND x.group_id = g.id AND x.state <> 'resolved'
-             AND c.kind = 'order' AND c.chosen AND c.chosen_by IS NULL
+             AND c.kind = 'order' AND c.chosen
+             AND (c.chosen_by IS NULL
+                  OR EXISTS (SELECT 1 FROM principals p WHERE p.id = c.chosen_by AND p.kind = 'agent'))
              AND (c.order_id = g.custom_order_id OR c.hub_order_code = g.hub_order_code)
-         ) AS order_proposed`
+         ) AS order_proposed,
+  g.markup, g.markup_drafts, g.markup_at, g.markup_by, mp.display_name AS markup_name,
+  mp.kind AS markup_kind, mp.gender AS markup_gender`
 
 async function loadGroups(q: Queryable, modelId: string, groupIds: string[]): Promise<GroupRow[]> {
   if (groupIds.length === 0) return []
   const { rows } = await q.execute<GroupRow>(sql`
     SELECT ${GROUP_COLUMNS}
       FROM inbox_groups g JOIN sources s ON s.model_id = g.model_id AND s.id = g.source_id
+      LEFT JOIN principals mp ON mp.id = g.markup_by
      WHERE g.model_id = ${modelId}::uuid AND g.id = ANY (${sql.param(groupIds)}::uuid[])`)
   return rows
 }
 
 /** Photo or video of a draft before its bytes are known: by the extension of its path. */
-const MEDIA_KIND = sql`coalesce(b.media_kind, CASE
+export const MEDIA_KIND = sql`coalesce(b.media_kind, CASE
   WHEN d.path ~* '\.(mp4|mov|m4v|avi|mkv|webm|mts|m2ts|3gp|hevc)$' THEN 'video' ELSE 'image' END)`
 
 /** The last fetch of a revision (index `work_operations_fetch_revision`, migration 0012). */
@@ -801,6 +822,15 @@ async function loadFiles(
                AND NOT g.meta_stripped
              ORDER BY g.ready_at DESC LIMIT 1) AS thumb_generation,
            NULL::timestamptz AS shot_at,
+           -- The length of a video: its probe, else the preview's, which comes before the master.
+           coalesce(
+             (SELECT max(p.duration_ms) FROM blob_probes p
+               WHERE p.kind = 'ffprobe' AND p.sha256 IN (d.source_sha256, d.master_sha256)),
+             (SELECT a.duration_ms FROM rendition_generations g
+                JOIN rendition_artifacts a ON a.generation_id = g.id
+               WHERE g.input_sha256 = d.source_sha256 AND a.name = 'preview.mp4'
+                 AND a.state = 'ready' AND a.duration_ms IS NOT NULL
+               ORDER BY g.ready_at DESC LIMIT 1))::float8 AS duration_ms,
            u.principal_id AS uploader_id, pu.display_name AS uploader_name,
            pu.kind AS uploader_kind, pu.gender AS uploader_gender
       FROM ranked
@@ -1002,6 +1032,7 @@ async function activeCandidates(q: Queryable, modelId: string): Promise<GroupRow
   const { rows } = await q.execute<GroupRow>(sql`
     SELECT ${GROUP_COLUMNS}
       FROM inbox_groups g JOIN sources s ON s.model_id = g.model_id AND s.id = g.source_id
+      LEFT JOIN principals mp ON mp.id = g.markup_by
      WHERE g.model_id = ${modelId}::uuid
        AND g.id IN (SELECT d.group_id FROM inbox_drafts d
                      WHERE d.model_id = ${modelId}::uuid AND ${OPEN_DRAFT})
@@ -1029,16 +1060,39 @@ async function decidedCandidates(
   const { rows } = await q.execute<GroupRow>(sql`
     SELECT ${GROUP_COLUMNS}
       FROM inbox_groups g JOIN sources s ON s.model_id = g.model_id AND s.id = g.source_id
+      LEFT JOIN principals mp ON mp.id = g.markup_by
      WHERE g.model_id = ${modelId}::uuid
        AND g.id IN (SELECT d.group_id FROM inbox_drafts d
                      WHERE d.model_id = ${modelId}::uuid AND ${draftsOf(filter)} AND ${recent})`)
   return rows
 }
 
-const SECTION = { decision: 0, error: 0, ready: 1, preparing: 2 } as const
+/**
+ * The agent's markup while it holds (SPEC §6.1): written for exactly the open drafts the group
+ * has now. A file that came, left with a split or joined with a merge makes it stale.
+ */
+function markupOf(group: GroupRow, drafts: readonly DraftRow[]): InboxMarkup | null {
+  if (!group.markup || !group.markup_drafts || !group.markup_at) return null
+  const open = drafts.filter((draft) => draft.state !== 'resolved').map((draft) => draft.id)
+  const written = new Set(group.markup_drafts)
+  if (open.length === 0 || open.length !== written.size || open.some((id) => !written.has(id))) {
+    return null
+  }
+  return {
+    ...group.markup,
+    by: actorOf(group.markup_by, group.markup_name, group.markup_kind, group.markup_gender),
+    at: instant(group.markup_at),
+  }
+}
 
-function rankOf(state: DraftState): number {
-  return SECTION[state.kind as keyof typeof SECTION] ?? 3
+/** Sections of «Новое» in their order (DESIGN §4.8): the server pages by them. */
+function rankOf({ state, group, drafts }: Computed): number {
+  const place = intakePlaceOf({
+    state,
+    fields: { type: group.proposed_type ? DB_TYPE_TO_ITEM[group.proposed_type] : null },
+    markup: markupOf(group, drafts),
+  })
+  return place === null ? INTAKE_PLACES.length : INTAKE_PLACES.indexOf(place)
 }
 
 /** When a decided group was decided; when an open one arrived. */
@@ -1127,6 +1181,8 @@ export async function inboxCount(
 export interface InboxPage {
   cursor?: string | undefined
   limit?: number | undefined
+  /** Only groups without a current markup (`?markup=missing`): what an agent marks next. */
+  unmarked?: boolean | undefined
 }
 
 /**
@@ -1161,10 +1217,11 @@ export async function inboxList(
       .filter((item): item is Computed => item !== null)
   }
   const placed = all
+    .filter((item) => !page.unmarked || markupOf(item.group, item.drafts) === null)
     .map((item) => ({
       item,
       position: {
-        rank: filter === 'active' ? rankOf(item.state) : 0,
+        rank: filter === 'active' ? rankOf(item) : 0,
         at: sortTime(item),
         id: item.group.id,
       },
@@ -1189,10 +1246,12 @@ export async function inboxList(
   const last = shown.at(-1)
   // «Новое · 9» is the same number on every tab of «Приехало».
   const active = filter === 'active' ? all : await activeGroups(q, modelId, now)
-  const sections = { decision: 0, ready: 0, preparing: 0 }
+  const sections = { decision: 0, ready: 0, preparing: 0, places: {} as Record<string, number> }
   for (const item of active) {
     const section = inboxSectionOf(item.state)
     if (section) sections[section] += 1
+    const place = INTAKE_PLACES[rankOf(item)]
+    if (place) sections.places[place] = (sections.places[place] ?? 0) + 1
   }
   const { rows } = await q.execute<{ at: string | null }>(sql`
     SELECT (SELECT max(w.finished_at) FROM work_operations w

@@ -5,6 +5,7 @@ import {
   type InboxGroup,
   type ReadyNote,
 } from '@contentops/contracts'
+import { DESTINATION } from '../shared/group-texts'
 
 /**
  * Кнопки панели решения (DESIGN §4.8): главная сверху, под ней «Дополнить…» и
@@ -137,4 +138,74 @@ export function draftActionsOf(group: InboxGroup, separate = false): DraftAction
         note: null,
       }
   }
+}
+
+/**
+ * Кнопки готовой группы (DESIGN §4.8): «Положить в Сеты» — или «Да, …», когда агент спросил,
+ * — и под ней «Другое…» (восемь типов) и «Не контент» (убрать сразу). У группы, которую агент
+ * назвал не контентом, главная — «Убрать», третья кладёт её по типу. «Дополнить…» и
+ * «Отклонить…» с причиной — в «⋯». Дополнение и исправление идут прежней дорогой: у них
+ * есть вторая («Отдельным объектом», «Принять отдельно»).
+ */
+export interface PlaceModel {
+  primary: { label: string; enabled: boolean; run: 'accept' | 'remove' }
+  /** Третья кнопка: «Не контент» или, у не контента, «Положить в Сеты». */
+  third: { label: string; run: 'remove' | 'accept' } | null
+  /** Почему главная недоступна: «Номер выдадим после разбора старого Я.Диска». */
+  reason: string | null
+  /** Причина отклонения для «Убрать»: что написал агент, иначе «не контент». */
+  removeReason: string
+  /** Положить можно: номер выдаётся и все видео включены. */
+  placeable: boolean
+}
+
+export function placeModelOf(
+  group: InboxGroup,
+  separate = false,
+  /** «Сначала посмотрите видео · 2 из 8» — у человека, пока не все видео включены. */
+  watchReason: string | null = null,
+): PlaceModel | null {
+  const state = group.state
+  if (state.kind !== 'ready' || separate) {
+    return null
+  }
+  const note = state.note
+  if (note.kind === 'extends' || note.kind === 'fix_of' || group.fields.type === null) {
+    return null
+  }
+  const markup = group.markup ?? null
+  const place = `Положить ${DESTINATION[group.fields.type]}`
+  const removeReason = markup?.not_content ? markup.reason : 'не контент'
+  // «Не контент» и «Другое…» не держатся ничем; положить — после номера и просмотра видео.
+  const reason = group.accept_block ?? watchReason
+  const enabled = reason === null
+  if (markup?.not_content) {
+    return {
+      primary: { label: markup.sure ? 'Убрать' : 'Да, убрать', enabled: true, run: 'remove' },
+      third: { label: place, run: 'accept' },
+      reason,
+      removeReason,
+      placeable: enabled,
+    }
+  }
+  const label =
+    note.kind === 'order_part'
+      ? note.proposed
+        ? `Да, это ${orderWord(note.order_id)}`
+        : ACCEPT_LABEL.order_part
+      : markup && !markup.sure
+        ? `Да, ${place.charAt(0).toLowerCase()}${place.slice(1)}`
+        : place
+  return {
+    primary: { label, enabled, run: 'accept' },
+    third: { label: 'Не контент', run: 'remove' },
+    reason,
+    removeReason,
+    placeable: enabled,
+  }
+}
+
+/** Заказ Hub — по коду («K-12»); заказ архива ContentOps кода не имеет — «этот заказ». */
+export function orderWord(orderId: string): string {
+  return /^K-\d+$/.test(orderId) ? orderId : 'этот заказ'
 }

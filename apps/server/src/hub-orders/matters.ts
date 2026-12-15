@@ -7,7 +7,7 @@ import { sql } from 'drizzle-orm'
 import { fromCustom } from '../catalog/from-custom'
 import { customRefusal } from '../plan/checks'
 import type { DbSurface } from '../plan/records'
-import { readHubOrders } from './view'
+import { inProduction, readHubOrders } from './view'
 
 /**
  * ContentOps' findings as matters of the hub (ecosystem plan 12.11.2026, package N, item 6): the
@@ -71,7 +71,8 @@ async function hubCodesOf(
      ORDER BY d.item_id, d.linked_at DESC`)
   if (old.length === 0) return found
   const byAddress = new Map<string, string>()
-  for (const order of (await readHubOrders(db, model.id)).orders) {
+  // Orders in production only: a given or closed one kept for «Приехало» names no matter.
+  for (const order of (await readHubOrders(db, model.id)).orders.filter(inProduction)) {
     for (const card of order.telegramRefs) {
       const parsed = parseTelegramRef(card)
       if (parsed && !byAddress.has(orderAddress(parsed)))

@@ -177,7 +177,7 @@ export function TodayScreen() {
               ) : (
                 <ul>
                   <TodayLine
-                    main="Нужно решение"
+                    main="Нужен ответ"
                     side={String(inbox.data?.sections?.decision ?? 0)}
                   />
                   <TodayLine

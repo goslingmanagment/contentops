@@ -350,13 +350,30 @@ export async function chooseOrder(
      WHERE model_id = ${model.id}::uuid AND draft_id = ANY (${sql.param([...draftIds])}::uuid[])
        AND kind = 'existing_item' AND dismissed_at IS NULL
        AND order_id IS DISTINCT FROM ${orderId}::uuid`)
-  if (chosen) {
+  if (chosen && actor.type === 'agent') {
+    // An agent's order is a proposal, as a rule's is (SPEC §8.2): marked on every draft so that
+    // «Принять N» leaves the group to a person, and never over a person's own choice.
+    for (const draft of draftIds) {
+      await tx.execute(sql`
+        INSERT INTO inbox_draft_candidates (model_id, draft_id, kind, order_id, hub_order_code,
+                                            chosen, chosen_at, chosen_by)
+        VALUES (${model.id}::uuid, ${draft}::uuid, 'order', ${orderId}::uuid, ${hubCode}, true, now(),
+                ${actor.id}::uuid)
+        ON CONFLICT (model_id, draft_id, kind, order_id, hub_order_code, item_id, version_id)
+        DO UPDATE SET chosen = true, chosen_at = now(), chosen_by = excluded.chosen_by,
+                      dismissed_at = NULL
+         WHERE NOT inbox_draft_candidates.chosen OR inbox_draft_candidates.chosen_by IS NULL
+            OR EXISTS (SELECT 1 FROM principals p
+                        WHERE p.id = inbox_draft_candidates.chosen_by AND p.kind = 'agent')`)
+    }
+  } else if (chosen) {
     await tx.execute(sql`
-      UPDATE inbox_draft_candidates SET chosen = true, chosen_at = now(), chosen_by = ${actor.id}::uuid
+      UPDATE inbox_draft_candidates c SET chosen = true, chosen_at = now(), chosen_by = ${actor.id}::uuid
        WHERE model_id = ${model.id}::uuid AND draft_id = ANY (${sql.param([...draftIds])}::uuid[])
          AND kind = 'order'
          AND ${orderId ? sql`order_id = ${orderId}::uuid` : sql`hub_order_code = ${hubCode}`}
-         AND (NOT chosen OR chosen_by IS NULL)`)
+         AND (NOT chosen OR chosen_by IS NULL
+              OR EXISTS (SELECT 1 FROM principals p WHERE p.id = c.chosen_by AND p.kind = 'agent'))`)
   }
   await tx.execute(sql`
     UPDATE inbox_drafts SET blocked_reason = NULL, updated_at = now(), row_version = row_version + 1

@@ -1,5 +1,6 @@
 import type { InboxGroup, Instant } from '@contentops/contracts'
 import { ItemMenuButton, type ItemMenuModel } from '@contentops/ui/components/item-menu'
+import type { PlayerSeek } from '@contentops/ui/components/viewer/inline-player'
 import { cn } from '@contentops/ui/lib/utils'
 import { type RefObject, useImperativeHandle, useRef, useState } from 'react'
 import { useCurrentModel } from '@/shell/model/model-context'
@@ -8,12 +9,15 @@ import { useSourceName } from '../shared/disk-line'
 import { groupSource } from '../shared/group-source'
 import { GroupStateLine } from '../shared/group-state-line'
 import { groupStateView, metaLine } from '../shared/group-texts'
+import { usePlayedVideos, watchReason } from '../shared/played-videos'
 import type { IntakeActions } from '../shared/use-intake-actions'
 import { type CompareHint, DecisionBlock } from './decision-block'
 import { type ActionBarHandle, DraftActionBar } from './draft-action-bar'
 import { DraftFields } from './draft-fields'
 import { DraftFiles } from './draft-files'
 import { DraftHints } from './draft-hints'
+import { GroupVideos } from './group-videos'
+import { MarkupContext, MarkupFields, MarkupSection } from './markup-sections'
 import { TargetCard, targetNoteOf } from './target-card'
 import { useDraftSave } from './use-draft-save'
 
@@ -69,6 +73,7 @@ export function DraftPanel({
       second: (origin) => barRef.current?.second(origin),
       extend: (origin) => barRef.current?.extend(origin),
       reject: (origin) => barRef.current?.reject(origin),
+      third: (origin) => barRef.current?.third(origin),
       focus: () => barRef.current?.focus(),
       showFiles: () => filesRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
     }),
@@ -83,6 +88,19 @@ export function DraftPanel({
   const pending = actions.deciding
   // Монтаж уже стал объектом: решается только строка плана, полей черновика нет (§4.8).
   const source = groupSource(group)
+  const markup = group.markup ?? null
+  // Видео группы — в панели: какое в плеере и куда перемотать по «3:42» из проверок.
+  const played = usePlayedVideos(group.id)
+  const hasVideo = group.files.some((file) => file.media === 'video')
+  const [videoKey, setVideoKey] = useState('')
+  const videosRef = useRef<HTMLDivElement>(null)
+  const [seek, setSeek] = useState<PlayerSeek | null>(null)
+  const [videoOf, setVideoOf] = useState(group.id)
+  if (videoOf !== group.id) {
+    setVideoOf(group.id)
+    setVideoKey('')
+    setSeek(null)
+  }
   const montageOnly =
     group.state.kind === 'decision' && group.state.decision === 'substitute_montage'
 
@@ -115,6 +133,7 @@ export function DraftPanel({
           onReturnToList={onReturnToList}
           separate={separate}
           onSeparateChange={setSeparate}
+          watchReason={watchReason(group, played.played, played.failed)}
           handleRef={barRef}
         />
       </div>
@@ -135,10 +154,41 @@ export function DraftPanel({
           state={group.state}
           onCompare={(hint) => onCompare(group, hint)}
         />
-        {montageOnly || target ? null : <DraftFields key={group.id} group={group} saver={saver} />}
+        {hasVideo ? (
+          <div ref={videosRef}>
+            <GroupVideos
+              group={group}
+              fileKey={videoKey}
+              onFileKeyChange={setVideoKey}
+              seek={seek}
+              played={played}
+            />
+          </div>
+        ) : null}
+        {markup ? (
+          <MarkupSection
+            group={group}
+            markup={markup}
+            now={now}
+            onMoment={(fileKey, seconds) => {
+              setVideoKey(fileKey)
+              videosRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+              setSeek((previous) => ({ seconds, nonce: (previous?.nonce ?? 0) + 1 }))
+            }}
+          />
+        ) : null}
+        {markup ? <MarkupContext markup={markup} /> : null}
+        {montageOnly || target || markup ? null : (
+          <DraftFields key={group.id} group={group} saver={saver} />
+        )}
         <div ref={filesRef}>
           <DraftFiles group={group} actions={actions} scrollRef={scrollRef} />
         </div>
+        {markup && !montageOnly && !target ? (
+          <MarkupFields key={group.id}>
+            <DraftFields group={group} saver={saver} />
+          </MarkupFields>
+        ) : null}
       </div>
     </>
   )

@@ -34,7 +34,7 @@ interface IntakeKeysOptions {
 
 /**
  * Клавиши списка «Приехало» (DESIGN §3.12, §4.8): стрелки — группы, `Shift` — диапазон,
- * `1` — принять, `2` — дополнить, `3` — отклонить, `Space` — просмотр, `Enter` — фокус в
+ * `1`, `2`, `3` — кнопки панели по порядку (положить, другое, не контент), `Space` — просмотр, `Enter` — фокус в
  * панель, `Ctrl A` — всё, `Esc` — оставить одну. Цифры действуют, только когда фокус в
  * списке; слушаются по `code`, поэтому работают и в русской раскладке.
  */
@@ -72,7 +72,7 @@ export function useIntakeKeys({
         Escape: selection.selectedKeys.size > 1 ? selection.collapse : undefined,
         Digit1: single ? () => panelRef.current?.primary() : undefined,
         Digit2: single ? () => panelRef.current?.second('list') : undefined,
-        Digit3: single ? () => panelRef.current?.reject('list') : undefined,
+        Digit3: single ? () => panelRef.current?.third('list') : undefined,
         Space: single ? onPreview : undefined,
         Enter: single ? () => panelRef.current?.focus() : undefined,
       }

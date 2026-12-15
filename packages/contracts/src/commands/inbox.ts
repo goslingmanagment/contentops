@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { FileRoleSchema } from '../domain/files'
-import { DraftFieldsSchema, VideoInSetDestinationSchema } from '../domain/inbox'
+import { DraftFieldsSchema, MarkupBodySchema, VideoInSetDestinationSchema } from '../domain/inbox'
 import { ItemIdSchema, ItemTypeSchema } from '../domain/item-type'
 
 export const UpdateDraftCommandSchema = DraftFieldsSchema.partial()
@@ -81,3 +81,7 @@ export type SplitGroupCommand = z.infer<typeof SplitGroupCommandSchema>
 
 export const RejectGroupCommandSchema = z.object({ reason: z.string().trim().nullable() })
 export type RejectGroupCommand = z.infer<typeof RejectGroupCommandSchema>
+
+/** `inbox.mark`: the agent's markup of a group, `null` clears it (SPEC §6.1). */
+export const MarkGroupCommandSchema = MarkupBodySchema.nullable()
+export type MarkGroupCommand = z.infer<typeof MarkGroupCommandSchema>

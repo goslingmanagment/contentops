@@ -592,6 +592,10 @@ single | manual`; правило группировки — одно, SPEC §6.1
 `proposed_description`, `proposed_tags jsonb`, `proposed_ppv_kind`, `proposed_purpose`,
 `has_second_person`, `custom_order_id?`, у промо — `proposed_channel_id?` (канал из пути
 `9. SMM` или «Канал ▾») и `proposed_collection_id?` (пусто — новая подборка; `0013_inbox_promo`).
+Разметка агента (SPEC §6.1, `0032_inbox_markup`): `markup jsonb?` (уверен, вопрос, причина,
+«не контент», проверки, сообщения переписки), `markup_drafts uuid[]?` — открытые черновики, для
+которых она написана (другой набор — разметка устарела и не отдаётся), `markup_by?` (FK
+`principals`), `markup_at?`; все четыре заданы вместе или пусты.
 Одиночный файл — группа из одного черновика
 (`single`), поэтому `inbox_drafts.group_id` обязателен. ИИ предлагает оба названия
 вместе; человек или агент утверждает каждое поле. `proposed_title_en` при принятии
@@ -1772,6 +1776,7 @@ LLM.
 | после 9а (24.11.2026) | `0028_originals_check` | работы `originals_check`, `originals_audit` (общие), `original_copies.unseen_since`: проверка копий байтами и ночная сверка облаков (SPEC §9.4) |
 | после 9а (24.11.2026) | `0029_originals_copy` | работа `originals_copy` (общая): копии оригиналов пишет ContentOps — MEGA, архив Я.Диска и веб-загрузки в Dropbox модели (SPEC §9.4) |
 | после 9а (24.11.2026) | `0030_originals_free` | работа `originals_free` (общая): диск ВМ освобождает сама система — веб-загрузки до двух проверенных копий держатся все, вход незавершённой работы держит байты (`blob_is_referenced`, индекс `work_operations_input_unfinished`) (SPEC §9.1, §9.4) |
+| после 9а (15.12.2026) | `0032_inbox_markup` | таблиц нет: разметка агента у группы «Приехало» (`inbox_groups.markup`, `markup_drafts`, `markup_by`, `markup_at`; SPEC §6.1) |
 | 9б (бэкап только на сервере, решение 12.09.2026) | `0011_backup` | `backup_checkpoints` (1); `blobs.backed_up_at` и индекс очереди бэкапа |
 
 Перенос ИИ на этап 8 принят владельцем 12.09.2026 (SPEC §8.3). Всего

@@ -1,4 +1,4 @@
-import { formatNumber, type InboxGroup, type Instant } from '@contentops/contracts'
+import { formatNumber, type InboxGroup } from '@contentops/contracts'
 import { Button } from '@contentops/ui/components/button'
 import { CollectionOption } from '@contentops/ui/components/collection-option'
 import { ItemContextMenu, type ItemMenuModel } from '@contentops/ui/components/item-menu'
@@ -6,8 +6,9 @@ import { cn } from '@contentops/ui/lib/utils'
 import { type KeyboardEvent, type MouseEvent, type Ref, useId } from 'react'
 import { useCurrentModel } from '@/shell/model/model-context'
 import type { InboxView } from '../search'
+import { sectionBatch } from '../shared/batch'
 import { useSourceName } from '../shared/disk-line'
-import { groupStateView, metaLine } from '../shared/group-texts'
+import { compositionLine, groupStateView } from '../shared/group-texts'
 import { INTAKE_ROW_COLUMNS, INTAKE_ROW_SPAN, IntakeRow } from './intake-row'
 import type { IntakeSection } from './intake-sections'
 import { IntakeTile } from './intake-tile'
@@ -17,10 +18,10 @@ interface IntakeCollectionProps {
   view: InboxView
   selectedKeys: ReadonlySet<string>
   focusIndex: number
-  now: Instant
   channelName: (id: string) => string
-  /** Готовые группы, которые можно принять пакетом: ссылка «Принять все 5». */
-  readyBatch: { groups: readonly InboxGroup[]; pending: boolean; onAccept: () => void }
+  /** Ссылка справа от заголовка раздела: «Положить 4 в Кастомы», «Убрать 2». */
+  batchPending: boolean
+  onBatch: (groups: readonly InboxGroup[], remove: boolean) => void
   /** Правый клик — то же меню, что «⋯» в панели (§3.6). */
   menuFor: (group: InboxGroup) => ItemMenuModel
   onItemClick: (index: number, event: MouseEvent) => void
@@ -30,16 +31,6 @@ interface IntakeCollectionProps {
   onKeyDown: (event: KeyboardEvent) => void
   listRef: Ref<HTMLDivElement>
   onScroll: (offset: number) => void
-}
-
-/** «Принять все 5»; если готовы не все — «Принять 4»; одна — просто «Принять». */
-function acceptAllLabel(acceptable: number, inSection: number): string {
-  if (acceptable === 1) {
-    return 'Принять'
-  }
-  return acceptable === inSection
-    ? `Принять все ${formatNumber(acceptable)}`
-    : `Принять ${formatNumber(acceptable)}`
 }
 
 export function optionId(listId: string, index: number): string {
@@ -57,9 +48,9 @@ export function IntakeCollection({
   view,
   selectedKeys,
   focusIndex,
-  now,
   channelName,
-  readyBatch,
+  batchPending,
+  onBatch,
   menuFor,
   onItemClick,
   onItemDoubleClick,
@@ -88,6 +79,7 @@ export function IntakeCollection({
       <div className={view === 'list' ? cn('-mx-2 grid', INTAKE_ROW_COLUMNS) : undefined}>
         {sections.map((section) => {
           const headingId = `${listId}-${section.key}`
+          const batch = sectionBatch(section.key, section.groups)
           return (
             // biome-ignore lint/a11y/useSemanticElements: раздел списка по ARIA — group внутри listbox; fieldset — для форм
             <section
@@ -116,15 +108,15 @@ export function IntakeCollection({
                     </span>
                   ) : null}
                 </button>
-                {section.key === 'ready' && readyBatch.groups.length > 0 ? (
+                {batch ? (
                   <Button
                     variant="link"
                     size="sm"
-                    pending={readyBatch.pending}
-                    onClick={readyBatch.onAccept}
+                    pending={batchPending}
+                    onClick={() => onBatch(batch.groups, batch.remove)}
                     className="ml-auto"
                   >
-                    {acceptAllLabel(readyBatch.groups.length, section.total)}
+                    {batch.label}
                   </Button>
                 ) : null}
               </header>
@@ -167,7 +159,7 @@ export function IntakeCollection({
                           {view === 'large' ? (
                             <IntakeTile
                               group={group}
-                              meta={metaLine(group, now)}
+                              meta={compositionLine(group)}
                               state={state}
                               selected={selected}
                               multi={multi}

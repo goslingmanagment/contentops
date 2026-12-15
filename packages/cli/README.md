@@ -86,6 +86,18 @@ pnpm contentops orders create --model lora --body @order.json --json
 # «Копии кастомов»: the bytes of a custom outside its folder, open ones or what came since
 pnpm contentops inbox alerts --model ari --state open --json
 pnpm contentops inbox alerts --model ari --state all --since 2026-11-10T00:00:00Z --json
+
+# Mark up a group of «Приехало»: the next group without a current markup, its fields with
+# `inbox update`, the verdict with `inbox mark` by the group's version (`--body 'null'` clears).
+# The markup must describe EVERY file (`inbox get` lists the keys), a video by its picture and
+# its sound, or the server answers 422 `markup_incomplete` with the missing keys.
+pnpm contentops inbox list --model ari --markup missing --json
+pnpm contentops inbox update --model ari --group <id> --if-match 3 \
+  --body '{"type":"custom","title":"Picnic in the park","tags":["picnic"]}'
+pnpm contentops inbox mark --model ari --group <id> --if-match 4 --body @markup.json
+# markup.json: {"sure":false,"question":"Это заказ K-12?","reason":"ответ на карточку заказа",
+#   "not_content":false,"checks":[{"ok":false,"text":"Слышно имя","file_key":"<key>","at_s":222}],
+#   "context":[],"files":[{"file_key":"<key>","look":"Одна у окна, …","sound":"Речи нет, музыка"}]}
 ```
 
 ## What an agent cannot do

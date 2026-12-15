@@ -1,4 +1,5 @@
 import type { UpdateDraftCommand } from '@contentops/contracts/commands/inbox'
+import type { MarkupBody } from '@contentops/contracts/domain/inbox'
 import { logAction, type Tx } from '@contentops/db'
 import { sql } from 'drizzle-orm'
 import { findItem } from '../catalog/ids'
@@ -19,7 +20,7 @@ import {
   updateFiles,
 } from '../intake/decisions'
 import { draftSource, planDraftDownload } from '../intake/draft-files'
-import { ITEM_TO_DB_TYPE, inboxGroup, inboxList } from '../intake/inbox-view'
+import { ITEM_TO_DB_TYPE, inboxGroup, inboxList, MEDIA_KIND } from '../intake/inbox-view'
 import { suggestOrders } from '../intake/order-suggest'
 import { dropStagedOfGroup } from '../intake/staging'
 import { createUpload } from '../intake/upload'
@@ -127,6 +128,81 @@ async function writeFields(
      WHERE model_id = ${model.id}::uuid AND id = ${id}::uuid`)
 }
 
+/**
+ * A person's answer wins over the agent's markup (SPEC §6.1): once a person chose the type, the
+ * group is no longer a question or «не контент» — it sits under its type.
+ */
+export async function personTyped(tx: Tx, modelId: string, actor: Actor, ids: readonly string[]) {
+  if (actor.type !== 'person' || ids.length === 0) return
+  await tx.execute(sql`
+    UPDATE inbox_groups
+       SET markup = markup || '{"sure": true, "not_content": false, "question": null}'::jsonb
+     WHERE model_id = ${modelId}::uuid AND id = ANY (${sql.param([...ids])}::uuid[])
+       AND markup IS NOT NULL`)
+}
+
+/**
+ * Why «Принять N» leaves a group alone (SPEC §8.2, DESIGN §4.8): an order a rule or an agent
+ * chose is confirmed by a person on the group itself, and so is «похоже на исправление».
+ */
+async function ownAcceptReason(tx: Tx, modelId: string, id: string): Promise<string | null> {
+  const { rows } = await tx.execute<{ order: boolean; fix: boolean }>(sql`
+    SELECT EXISTS (SELECT 1 FROM inbox_draft_candidates c
+                     JOIN inbox_drafts x ON x.model_id = c.model_id AND x.id = c.draft_id
+                    WHERE c.model_id = g.model_id AND x.group_id = g.id AND x.state <> 'resolved'
+                      AND c.kind = 'order' AND c.chosen
+                      AND (c.chosen_by IS NULL OR EXISTS (
+                            SELECT 1 FROM principals p WHERE p.id = c.chosen_by AND p.kind = 'agent'))
+                      AND (c.order_id = g.custom_order_id OR c.hub_order_code = g.hub_order_code)
+           ) AS order,
+           g.custom_order_id IS NOT NULL AND EXISTS (
+             SELECT 1 FROM inbox_draft_candidates c
+               JOIN inbox_drafts x ON x.model_id = c.model_id AND x.id = c.draft_id
+              WHERE c.model_id = g.model_id AND x.group_id = g.id AND x.state <> 'resolved'
+                AND c.kind = 'existing_item' AND c.dismissed_at IS NULL AND c.signals ? 'revision_id'
+           ) AS fix
+      FROM inbox_groups g WHERE g.model_id = ${modelId}::uuid AND g.id = ${id}::uuid`)
+  const [row] = rows
+  if (row?.order) return 'order_unconfirmed'
+  if (row?.fix) return 'fix_unconfirmed'
+  return null
+}
+
+/** What a markup lacks (SPEC §6.1): every file described, a video by its picture and sound. */
+export function markupGaps(
+  drafts: readonly { id: string; video: boolean }[],
+  body: MarkupBody,
+): { file_key: string; lacks: string[] }[] {
+  const byKey = new Map(body.files.map((file) => [file.file_key, file]))
+  const videos = new Set(drafts.filter((draft) => draft.video).map((draft) => draft.id))
+  const gaps: { file_key: string; lacks: string[] }[] = []
+  for (const draft of drafts) {
+    const file = byKey.get(draft.id)
+    const lacks = !file
+      ? ['file']
+      : draft.video
+        ? [file.look ? null : 'look', file.sound ? null : 'sound'].filter(
+            (gap): gap is string => gap !== null,
+          )
+        : file.sound
+          ? ['no_sound_on_photo']
+          : []
+    if (lacks.length > 0) gaps.push({ file_key: draft.id, lacks })
+  }
+  const known = new Set(drafts.map((draft) => draft.id))
+  for (const file of body.files) {
+    if (!known.has(file.file_key)) gaps.push({ file_key: file.file_key, lacks: ['not_in_group'] })
+  }
+  for (const check of body.checks) {
+    if (check.file_key && !known.has(check.file_key)) {
+      gaps.push({ file_key: check.file_key, lacks: ['check_not_in_group'] })
+    } else if (check.file_key && check.at_s !== undefined && !videos.has(check.file_key)) {
+      gaps.push({ file_key: check.file_key, lacks: ['moment_of_photo'] })
+    }
+  }
+  return gaps
+}
+
 export function inboxHandlers(services: Services): HandlerRegistry {
   const { db, command } = services
   /** A hub order chosen for a custom, recorded after the last read: asked of Hub by its code. */
@@ -141,6 +217,7 @@ export function inboxHandlers(services: Services): HandlerRegistry {
         inboxList(db, modelOf(ctx), query.state ?? 'active', {
           cursor: query.cursor,
           limit: query.limit,
+          unmarked: query.markup === 'missing',
         }),
 
       get: ({ params, ctx }) => inboxGroup(db, modelOf(ctx), groupId(params.group)),
@@ -170,7 +247,10 @@ export function inboxHandlers(services: Services): HandlerRegistry {
             subjectLabel: group.title ?? id,
             after: body,
           })
-          if (body.type) await answerType(tx, model.id, [id])
+          if (body.type) {
+            await answerType(tx, model.id, [id])
+            await personTyped(tx, model.id, actor, [id])
+          }
           // A group that became a custom asks which order it is (SPEC §8.2).
           if (body.type === 'custom') await suggestOrders(tx, model.id, [id])
           if (body.type !== undefined || body.order_id !== undefined) {
@@ -179,6 +259,70 @@ export function inboxHandlers(services: Services): HandlerRegistry {
           return inboxGroup(tx, model, id)
         })
       },
+
+      mark: ({ params, body, ctx }) =>
+        command({ ctx, body }, async (tx, actor) => {
+          const model = modelOf(ctx)
+          const id = groupId(params.group)
+          const group = await lockGroup(tx, model.id, id)
+          await checkVersion(
+            tx,
+            ctx,
+            {
+              version: Number(group.row_version),
+              subjectKind: 'inbox_groups',
+              subjectId: id,
+              field: 'markup',
+            },
+            () => null,
+          )
+          const { rows } = await tx.execute<{ id: string; video: boolean }>(sql`
+            SELECT d.id, ${MEDIA_KIND} = 'video' AS video
+              FROM inbox_drafts d LEFT JOIN blobs b ON b.sha256 = d.source_blob_sha256
+             WHERE d.model_id = ${model.id}::uuid AND d.group_id = ${id}::uuid
+               AND d.state <> 'resolved'`)
+          if (rows.length === 0) throw new ApiProblem('invalid_request', 'Группа уже решена')
+          if (body !== null) {
+            const gaps = markupGaps(rows, body)
+            if (gaps.length > 0) {
+              throw new ApiProblem(
+                'markup_incomplete',
+                'Разметка должна описать каждый файл группы, у видео — картинку и звук',
+                { missing: gaps },
+              )
+            }
+          }
+          await tx.execute(
+            body === null
+              ? sql`
+                UPDATE inbox_groups
+                   SET markup = NULL, markup_drafts = NULL, markup_by = NULL, markup_at = NULL,
+                       updated_at = now(), row_version = row_version + 1
+                 WHERE model_id = ${model.id}::uuid AND id = ${id}::uuid`
+              : sql`
+                UPDATE inbox_groups
+                   SET markup = ${JSON.stringify(body)}::jsonb,
+                       markup_drafts = ${sql.param(rows.map((row) => row.id))}::uuid[],
+                       markup_by = ${actor.id}::uuid, markup_at = now(),
+                       updated_at = now(), row_version = row_version + 1
+                 WHERE model_id = ${model.id}::uuid AND id = ${id}::uuid`,
+          )
+          await logAction(tx, {
+            modelId: model.id,
+            subjectKind: 'inbox_groups',
+            subjectId: id,
+            subjectLabel: group.title ?? id,
+            after: {
+              Разметка:
+                body === null
+                  ? 'снята'
+                  : body.not_content
+                    ? 'не контент'
+                    : (body.question ?? body.reason),
+            },
+          })
+          return inboxGroup(tx, model, id)
+        }),
 
       files: ({ params, body, ctx }) =>
         command({ ctx, body }, async (tx) => {
@@ -217,6 +361,11 @@ export function inboxHandlers(services: Services): HandlerRegistry {
           for (const raw of body.group_ids) {
             if (!isUuid(raw)) {
               out.push({ id: raw, ok: false, code: 'not_found', accepted: null })
+              continue
+            }
+            const own = await ownAcceptReason(tx, model.id, raw)
+            if (own) {
+              out.push({ id: raw, ok: false, code: own, accepted: null })
               continue
             }
             try {
@@ -306,6 +455,7 @@ export function inboxHandlers(services: Services): HandlerRegistry {
           const model = modelOf(ctx)
           const id = groupId(params.group)
           await decide(tx, model, actor, id, body)
+          if (body.decision === 'what_is_it') await personTyped(tx, model.id, actor, [id])
           await logAction(tx, {
             modelId: model.id,
             subjectKind: 'inbox_groups',
@@ -381,6 +531,7 @@ export function inboxHandlers(services: Services): HandlerRegistry {
           })
           const typed = results.filter((result) => result.ok).map((result) => result.id)
           await answerType(tx, model.id, typed)
+          await personTyped(tx, model.id, actor, typed)
           if (body.type === 'custom') await suggestOrders(tx, model.id, typed)
           await acceptAnswered(tx, model, actor, typed)
           return { results }

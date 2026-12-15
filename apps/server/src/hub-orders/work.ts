@@ -21,6 +21,8 @@ import {
 import { sql } from 'drizzle-orm'
 import { suggestOrders } from '../intake/order-suggest'
 import { keepMatters, type MattersOutcome } from './matters'
+import { HUB_DONE, readHubOrders } from './view'
+import { ENDED } from './writes'
 
 /**
  * Work `hub_orders` of role `worker` (ecosystem plan 12.11.2026, package N), one stream per
@@ -260,7 +262,51 @@ async function sendReports(
   return outcome
 }
 
-async function readOrders(
+/**
+ * Orders Hub already gave or closed that open groups of «Приехало» still point at (SPEC §8.2): a
+ * routine records the delivery in Hub from Telegram within days, the files wait here for weeks.
+ * They stay in the read so that «Да, это K-12» finds them; Кастомы › Заказы, the rule and the
+ * matters filter them out (`inProduction`). One kept before is carried over; a new one is asked
+ * of Hub by its code once. A cancelled order is never kept.
+ */
+async function pointedDone(
+  db: Db,
+  client: HubClient,
+  modelId: string,
+  open: readonly HubCustomOrder[],
+  mapping: Awaited<ReturnType<typeof modelMapping>>,
+  signal: AbortSignal,
+): Promise<HubCustomOrder[]> {
+  const { rows } = await db.execute<{ code: string }>(sql`
+    SELECT DISTINCT g.hub_order_code AS code FROM inbox_groups g
+     WHERE g.model_id = ${modelId}::uuid AND g.hub_order_code IS NOT NULL
+       AND EXISTS (SELECT 1 FROM inbox_drafts d
+                    WHERE d.model_id = g.model_id AND d.group_id = g.id AND d.state <> 'resolved')`)
+  const have = new Set(open.map((order) => order.code))
+  const wanted = rows.map((row) => row.code).filter((code) => !have.has(code))
+  if (wanted.length === 0) return []
+  const before = new Map(
+    (await readHubOrders(db, modelId)).orders
+      .filter((order) => HUB_DONE.includes(order.state))
+      .map((order) => [order.code, order]),
+  )
+  const kept: HubCustomOrder[] = []
+  for (const code of wanted) {
+    const known = before.get(code)
+    if (known) {
+      kept.push(known)
+      continue
+    }
+    const list = await client.customOrders({ state: 'all', code, limit: 1 }, signal)
+    const found = list.orders.find((order) => order.code === code)
+    if (found && HUB_DONE.includes(found.state) && modelOfOrder(found, mapping) === modelId) {
+      kept.push(found)
+    }
+  }
+  return kept
+}
+
+export async function readOrders(
   db: Db,
   client: HubClient,
   modelId: string,
@@ -272,10 +318,12 @@ async function readOrders(
     const mine: HubCustomOrder[] = []
     let unassigned = 0
     for (const order of list.orders) {
+      if (ENDED.includes(order.state)) continue
       const model = modelOfOrder(order, mapping)
       if (model === modelId) mine.push(order)
       if (model === null) unassigned++
     }
+    mine.push(...(await pointedDone(db, client, modelId, mine, mapping, signal)))
     await db.execute(sql`
       INSERT INTO hub_order_reads (model_id, read_at, orders, unassigned, tried_at, error)
       VALUES (${modelId}::uuid, now(), ${JSON.stringify(mine)}::jsonb, ${unassigned}, now(), NULL)

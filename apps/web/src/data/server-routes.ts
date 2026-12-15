@@ -117,6 +117,8 @@ export const SERVER_ROUTES: ServerRoutes = {
     'list',
     'get',
     'update',
+    // Разметка агента (SPEC §6.1).
+    'mark',
     'files',
     'decide',
     'accept',

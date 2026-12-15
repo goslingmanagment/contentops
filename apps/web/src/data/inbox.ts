@@ -97,7 +97,10 @@ export function useInboxGroupById(model: ModelCode, id: string | undefined, enab
  */
 export function useWholeInboxGroup(model: ModelCode, group: InboxGroup | null): InboxGroup | null {
   const api = useApi()
-  const partial = group !== null && group.files.length < group.file_count
+  // The list sends no previews: a group with a video is read whole, its player needs them.
+  const partial =
+    group !== null &&
+    (group.files.length < group.file_count || group.files.some((file) => file.media === 'video'))
   const stage = group?.state.kind === 'preparing' ? group.state.stage : group?.state.kind
   const whole = useQuery({
     queryKey: [...queryKeys.inboxGroup(model, group?.id ?? ''), group?.version ?? 0, stage],

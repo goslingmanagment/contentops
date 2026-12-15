@@ -18,7 +18,6 @@ import { useCurrentModel } from '@/shell/model/model-context'
 import { DecisionPanel, DecisionPanelSkeleton } from '../panel/decision-panel'
 import type { DraftPanelHandle } from '../panel/draft-panel'
 import type { InboxView } from '../search'
-import { isAcceptable } from '../shared/batch'
 import { DiskLine } from '../shared/disk-line'
 import { InboxForbidden } from '../shared/inbox-forbidden'
 import { InboxHeader } from '../shared/inbox-header'
@@ -50,7 +49,7 @@ interface IntakeViewProps {
 
 /**
  * Приехало › Новое (DESIGN §4.8): решить судьбу нового за 1–2 клика на пачку. Слева
- * группы разделами «Нужно решение», «Готово», «Готовится»; справа панель решения, открыта
+ * группы разделами «Нужен ответ», «Похоже на …», «Готовится»; справа панель решения, открыта
  * всегда. После решения группа уходит, фокус — на следующую.
  */
 export function IntakeView({ viewParam, onViewParamChange, initialGroupId }: IntakeViewProps) {
@@ -70,7 +69,7 @@ export function IntakeView({ viewParam, onViewParamChange, initialGroupId }: Int
   // Решённая группа стоит на месте до ухода с экрана (§1.7): разделы помнят первый вид.
   const pins = useRef<SectionPins>(new Map())
   // Пока загружены не все страницы, у заголовка разделов — число сервера (SPEC §11.2).
-  const totals = list.hasNextPage ? (list.data?.sections ?? null) : null
+  const totals = list.hasNextPage ? (list.data?.sections?.places ?? null) : null
   const sections = useMemo(() => {
     const loaded = list.data?.items ?? []
     const items =
@@ -124,12 +123,6 @@ export function IntakeView({ viewParam, onViewParamChange, initialGroupId }: Int
     (id: string) => channels?.find((channel) => channel.id === id)?.name ?? id,
     [channels],
   )
-  const readySection = sections.find((section) => section.key === 'ready')
-  const acceptableReady = useMemo(
-    () => (readySection?.groups ?? []).filter(isAcceptable),
-    [readySection],
-  )
-
   const { openGroup } = preview
   // У большой группы в списке только первые файлы: панель и просмотр берут её целиком.
   const current = useWholeInboxGroup(model.code, selection.current)
@@ -263,13 +256,9 @@ export function IntakeView({ viewParam, onViewParamChange, initialGroupId }: Int
           view={view}
           selectedKeys={selection.selectedKeys}
           focusIndex={selection.focusIndex}
-          now={now}
           channelName={channelName}
-          readyBatch={{
-            groups: acceptableReady,
-            pending: actions.acceptingMany,
-            onAccept: () => actions.acceptMany(acceptableReady),
-          }}
+          batchPending={actions.acceptingMany || actions.rejecting}
+          onBatch={(batch, remove) => (remove ? actions.remove(batch) : actions.acceptMany(batch))}
           menuFor={menuFor}
           onItemClick={selection.click}
           onItemDoubleClick={openPreview}

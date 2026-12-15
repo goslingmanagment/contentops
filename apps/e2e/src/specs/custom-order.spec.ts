@@ -56,6 +56,10 @@ async function upload(page: Page, file: string, kind?: string): Promise<void> {
   await expect(dialog).toBeHidden()
 }
 
+// The delivery is a video played in the panel first (DESIGN §4.8): H.264 of `preview.mp4` needs
+// Google Chrome, the Chromium build of Playwright lacks the codec on Linux (as in viewer.spec).
+test.use({ channel: 'chrome' })
+
 test('КМ: заказ → сдача из «Приехало» → правка → исправление → закрыт → PPV из кастома', async ({
   km,
 }) => {
@@ -119,11 +123,17 @@ test('КМ: заказ → сдача из «Приехало» → правка
     await decision.getByRole('combobox', { name: 'Заказ' }).click()
     await km.getByRole('option', { name: new RegExp(`^«${TITLE}»`) }).click()
     await expect(decision.getByRole('link', { name: new RegExp(`«${TITLE}»`) })).toBeVisible()
-    // The master is built by the media worker before the button opens.
+    // The master is built by the media worker before the button opens; a video with a preview
+    // is played in the panel first (DESIGN §4.8: «Сначала посмотрите видео»).
     const accept = decision.getByRole('button', { name: 'Принять как сдачу' })
-    await expect(accept).toBeEnabled({ timeout: 150_000 })
+    await expect(async () => {
+      if (await decision.getByText(/^Сначала посмотрите видео/).isVisible()) {
+        await decision.getByRole('button', { name: 'Играть' }).click({ timeout: 2_000 })
+      }
+      await expect(accept).toBeEnabled({ timeout: 1_000 })
+    }).toPass({ timeout: 150_000 })
     await accept.click()
-    const accepted = km.getByRole('status').filter({ hasText: /Принято → CUS-\d+/ })
+    const accepted = km.getByRole('status').filter({ hasText: /В библиотеке: CUS-\d+/ })
     await expect(accepted).toBeVisible()
     custom = /CUS-\d+/.exec((await accepted.textContent()) ?? '')?.[0] ?? ''
     expect(custom).toMatch(/^CUS-\d+$/)
@@ -213,7 +223,7 @@ test('КМ: заказ → сдача из «Приехало» → правка
     await dialog.getByRole('radio', { name: 'в личку' }).click()
     await expect(dialog.getByRole('radio', { name: 'Взять мастер как есть' })).toBeChecked()
     await dialog.getByRole('button', { name: 'Создать PPV' }).click()
-    const made = km.getByRole('status').filter({ hasText: /Принято → PPV-\d+/ })
+    const made = km.getByRole('status').filter({ hasText: /В библиотеке: PPV-\d+/ })
     await expect(made).toBeVisible()
     const ppv = /PPV-\d+/.exec((await made.textContent()) ?? '')?.[0] ?? ''
     await expect(dialog).toBeHidden()
