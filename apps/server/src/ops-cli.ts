@@ -41,10 +41,13 @@ import { smokeSetup } from './smoke/setup'
  *
  *   docker compose exec worker node dist/ops.js verify-blobs [--wait]
  *   docker compose exec worker node dist/ops.js purge-blobs --report <work id> [--yes]
+ *   docker compose exec worker node dist/ops.js purge-blobs --only <sha256> [--yes]
  *
  * `verify-blobs` puts a run for the `worker` role and, with `--wait`, prints its report.
  * `purge-blobs` removes the unreferenced blobs a finished report lists; each one is checked
  * again under its row lock before and after the file goes. Without `--yes` it only lists.
+ * `--only` (repeatable) removes just the named files, without a report: a personal document
+ * that came in by mistake and is already rejected; one still referenced stays.
  * `stage` and `render` are test runs before intake (`media/test-runs.ts`).
  *
  * The snapshot of stage 3 (SPEC §6.3, `intake/freeze.ts`), only by this command:
@@ -155,6 +158,7 @@ import { smokeSetup } from './smoke/setup'
 const USAGE = `usage:
   ops.js verify-blobs [--wait]
   ops.js purge-blobs --report <work id> [--yes]
+  ops.js purge-blobs --only <sha256> [--only <sha256>…] [--yes]   (just these files, with their previews)
   ops.js stage <file> --model <code>       (test runs before stage 3)
   ops.js render <sha256> --model <code> [--keep-metadata]
   ops.js freeze <model> <source label> [YYYY-MM-DD] [--wait]
@@ -297,6 +301,7 @@ async function main(argv: string[]): Promise<number> {
     options: {
       wait: { type: 'boolean' },
       report: { type: 'string' },
+      only: { type: 'string', multiple: true },
       yes: { type: 'boolean' },
       model: { type: 'string' },
       'keep-metadata': { type: 'boolean' },
@@ -354,17 +359,30 @@ async function main(argv: string[]): Promise<number> {
       return done.state === 'succeeded' ? 0 : 1
     }
     if (command === 'purge-blobs') {
-      if (!values.report) throw new Error(USAGE)
+      const only = values.only ?? []
+      if (only.length > 0 === Boolean(values.report)) throw new Error(USAGE)
+      if (only.some((sha) => !/^[0-9a-f]{64}$/.test(sha))) {
+        throw new Error('--only takes a whole sha256, 64 hex digits')
+      }
+      if (only.length > 0 && !values.yes) {
+        const { rows: named } = await db.execute(sql`
+          SELECT encode(sha256, 'hex') AS sha256, state, byte_size::float8 AS bytes,
+                 blob_is_referenced(sha256) AS referenced
+            FROM blobs WHERE encode(sha256, 'hex') = ANY (${sql.param(only)}::text[])`)
+        out({ would_remove: named })
+        return 0
+      }
       const { rows } = await db.execute<{ state: string; report: VerifyReport | null }>(sql`
         SELECT state, report FROM work_operations
-         WHERE id = ${values.report}::uuid AND kind = 'verify_blobs'`)
+         WHERE id = ${values.report ?? null}::uuid AND kind = 'verify_blobs'`)
       const run = rows[0]
-      if (run?.state !== 'succeeded' || !run.report) {
+      if (only.length === 0 && (run?.state !== 'succeeded' || !run.report)) {
         throw new Error('the report is not a finished verify-blobs run')
       }
-      const listed = run.report.unreferenced
-      const uploads = run.report.abandoned_uploads ?? []
-      if (!values.yes) {
+      const listed =
+        only.length > 0 ? only.map((sha256) => ({ sha256 })) : (run?.report?.unreferenced ?? [])
+      const uploads = run?.report?.abandoned_uploads ?? []
+      if (!values.yes && run?.report) {
         out({
           would_remove: listed.length,
           bytes: run.report.unreferenced_bytes,
