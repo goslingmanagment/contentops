@@ -19,6 +19,7 @@ import type { SearchChangeOptions } from './object-context'
 import { ObjectHeaderSkeleton, ObjectSkeleton } from './object-skeleton'
 import { ObjectView } from './object-view'
 import type { ObjectSearch } from './search'
+import { BUILDING_REFETCH_MS } from './viewer/viewer-files'
 
 interface ObjectPageProps {
   id: ItemId
@@ -34,7 +35,13 @@ interface ObjectPageProps {
 export function ObjectPage({ id, search, onSearchChange }: ObjectPageProps) {
   const today = useToday()
   const model = useCurrentModel()
-  const item = useItem(model.code, id)
+  // Превью и длина нового ролика появляются на открытой странице сами, без перезагрузки.
+  const item = useItem(model.code, id, {
+    refetchInterval: (detail) =>
+      detail?.files.some((file) => file.preview?.url === null && file.preview.building)
+        ? BUILDING_REFETCH_MS
+        : false,
+  })
   // Каталог модели уже в памяти: пока карточка идёт, шапка и мета стоят по его записи.
   const known = useCatalogIndex(model.code).data?.byId.get(id)
 
