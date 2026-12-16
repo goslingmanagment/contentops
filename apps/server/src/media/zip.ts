@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { open, rename, rm, stat } from 'node:fs/promises'
 import { finished } from 'node:stream/promises'
@@ -50,11 +51,20 @@ export async function writeZip(
   members: readonly ZipMember[],
   signal?: AbortSignal,
 ): Promise<{ bytes: number }> {
+  signal?.throwIfAborted()
   const temp = `${target}.partial`
   const out = createWriteStream(temp)
+  // Opening the output can fail while we are still reading the first member for its CRC.
+  out.on('error', () => out.destroy())
+  const done = finished(out)
+  void done.catch(() => undefined)
+  const closed = new Promise<void>((resolve) => out.once('close', resolve))
   let offset = 0
   const write = async (chunk: Buffer) => {
-    if (!out.write(chunk)) await new Promise<void>((resolve) => out.once('drain', () => resolve()))
+    signal?.throwIfAborted()
+    if (out.errored) throw out.errored
+    if (out.destroyed) throw new Error('zip output stream destroyed')
+    if (!out.write(chunk)) await once(out, 'drain', { signal })
     offset += chunk.length
   }
   const central: Buffer[] = []
@@ -151,15 +161,19 @@ export async function writeZip(
       ]),
     )
     out.end()
-    await finished(out)
+    await done
     const handle = await open(temp, 'r+')
-    await handle.sync()
-    await handle.close()
+    try {
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
     await rename(temp, target)
     return { bytes: offset }
   } catch (error) {
     out.destroy()
-    await rm(temp, { force: true })
+    await closed
+    await rm(temp, { force: true }).catch(() => undefined)
     throw error
   }
 }
