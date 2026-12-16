@@ -314,6 +314,7 @@ export function exportHandler(env: MediaEnv): WorkHandler {
           await writeFile(csv, promoManifestCsv(plan, issued))
           members.push({ name: PROMO_MANIFEST_NAME, path: csv })
         }
+        await mkdir(dirname(env.store.path(zipKey)), { recursive: true })
         const zip = await writeZip(env.store.path(zipKey), members, ctx.signal)
         // Stripped members live inside the ZIP; the receipt keeps their hash and size.
         await rm(env.store.path(exportKey(plan.receiptId, 'files')), {

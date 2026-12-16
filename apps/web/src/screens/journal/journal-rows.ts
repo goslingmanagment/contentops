@@ -43,6 +43,15 @@ export function journalRowKey(row: JournalRow): string {
   return row.key
 }
 
+/** Курсор может остаться после ошибки или относиться к предыдущему фильтру. */
+export function hasJournalMore(query: {
+  hasNextPage: boolean
+  isError: boolean
+  isPlaceholderData: boolean
+}): boolean {
+  return query.hasNextPage && !query.isError && !query.isPlaceholderData
+}
+
 /** События приходят от новых к старым; день открывается своим заголовком. */
 export function buildJournalRows(
   events: readonly JournalEvent[],

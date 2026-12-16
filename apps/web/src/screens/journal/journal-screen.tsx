@@ -19,6 +19,7 @@ import {
   journalFilterOf,
   NO_JOURNAL_FILTERS,
 } from './journal-filter'
+import { hasJournalMore } from './journal-rows'
 import type { JournalSearch } from './search'
 import { useJournalContext } from './use-journal-context'
 
@@ -47,12 +48,13 @@ export function JournalScreen() {
     [journal.data],
   )
 
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = journal
+  const hasMore = hasJournalMore(journal)
+  const { isFetchingNextPage, fetchNextPage } = journal
   const loadMore = useCallback(() => {
-    if (hasNextPage && !isFetchingNextPage) {
+    if (hasMore && !isFetchingNextPage) {
       void fetchNextPage()
     }
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
+  }, [hasMore, isFetchingNextPage, fetchNextPage])
 
   const changeFilters = (patch: Partial<JournalSearch>) => {
     void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true })
@@ -96,7 +98,7 @@ export function JournalScreen() {
           events={events}
           model={model.code}
           now={clock.now()}
-          hasMore={hasNextPage}
+          hasMore={hasMore}
           loadMore={loadMore}
           context={context}
           menuOf={menuOf}
