@@ -152,32 +152,34 @@
 
 ## Вход из интернета — `https://contentops.gosling-agency.ru`
 
-Без VPN и Tailscale (слово владельца 07.11.2026 «без впн надо»). Caddy на сервере VPN
-(`194.58.37.39`, порты 80 и 443 у него уже свои) принимает HTTPS и ведёт в тот же обратный
-туннель, что и VPN (`10.66.66.1:8088`); сертификат Let's Encrypt Caddy получает и продлевает
-сам.
+Запись A `contentops` у REG.RU ведёт на `agency-de` (`152.53.191.242`). HTTPS принимает
+[nginx на agency-de](nginx/agency-de.conf). До ВМ на winpc у него отдельный обратный
+SSH-туннель. Приложение, PostgreSQL и медиа остаются в ВМ. Перезапуск VPN или туннеля
+`contentops-vpn-tunnel` не требуется.
 
-- DNS: запись A `contentops` → `194.58.37.39` в зоне `gosling-agency.ru` (reg.ru, ставит
-  владелец). Блок в Caddy ставится, когда имя уже указывает на сервер: иначе Let's Encrypt
-  копит неудачные проверки.
-- Адрес открывается только с защитой входа (SPEC §11.1, `v0.3.23` и новее). Блок в
-  `/etc/caddy/Caddyfile` сервера VPN, затем `systemctl reload caddy`:
-
-  ```
-  contentops.gosling-agency.ru {
-  	reverse_proxy 10.66.66.1:8088
-  	header Strict-Transport-Security "max-age=31536000"
-  }
-  ```
-
-  Caddy сам ставит `X-Forwarded-For` (адрес браузера) и `X-Forwarded-Proto: https`; nginx
-  стека передаёт их `web` (`TRUSTED_PROXY` — подсеть стека): защита входа считает адрес
-  браузера, cookie сессии получает `Secure`. Без `X-Forwarded-Proto: https` (VPN, tailnet)
-  nginx не верит тому, что браузер пишет о своём адресе, и передаёт адрес соединения; участника
-  VPN, который подделает и этот заголовок, отличит только свой порт Caddy в туннеле. На адресах tailnet и VPN — обычный HTTP, cookie
-  там без `Secure`, и оба входа работают как раньше.
-- Проверка: `curl -fsS https://contentops.gosling-agency.ru/healthz`. Закрыть адрес — убрать
-  блок и `systemctl reload caddy`.
+- На `agency-de` системный пользователь `contentops-tunnel` с оболочкой `/usr/sbin/nologin`.
+  В `authorized_keys` у ключа ВМ префикс
+  `restrict,port-forwarding,permitlisten="127.0.0.1:8088"`. В конце `/etc/ssh/sshd_config`
+  блок `Match User contentops-tunnel` с `AuthenticationMethods publickey`, `MaxSessions 0`,
+  `AllowTcpForwarding remote`, `PermitListen 127.0.0.1:8088`, `GatewayPorts no`,
+  `AllowStreamLocalForwarding no`, `PermitOpen none`. Перед перечитыванием проверить `sshd -t`.
+  Порт 8088 слушает только loopback.
+- В ВМ закрытый ключ `/etc/contentops/de_tunnel_ed25519` доступен только root.
+  Ключ хоста Ed25519 в `/etc/contentops/de_tunnel_known_hosts` сверять через доверенный
+  доступ к серверу. Установить [службу](vm/contentops-de-tunnel.service) в
+  `/etc/systemd/system/`, затем `systemctl daemon-reload` и
+  `systemctl enable --now contentops-de-tunnel`.
+- Конфигурация nginx на сервере — `/etc/nginx/sites-available/contentops`, ссылка в
+  `sites-enabled`. Certbot продлевает сертификат через webroot `/var/www/letsencrypt`.
+  На чистом сервере сначала включить только блок HTTP, выпустить сертификат, затем
+  включить HTTPS. Проверка перед применением — `nginx -t && systemctl reload nginx`.
+- Внешний nginx задаёт `X-Forwarded-For` из адреса соединения и `X-Forwarded-Proto: https`.
+  nginx стека передаёт их `web` для ограничения попыток входа и установки `Secure` на cookie.
+  Прямые входы VPN и tailnet работают по HTTP. Участник этих сетей может подставить
+  оба заголовка, поскольку внутри ВМ все три пути ведут на один порт.
+- Проверить последовательно `curl -fsS http://127.0.0.1:8080/healthz` в ВМ,
+  `curl -fsS http://127.0.0.1:8088/healthz` на `agency-de` и
+  `curl -fsS https://contentops.gosling-agency.ru/healthz` снаружи.
 
 ## Вход через хаб
 
@@ -192,7 +194,7 @@
 
 Ниже — вход через хаб, который остаётся для владельца и молчаливой попытки (SPEC §11.1): кто вошёл в Agency
 Hub, открывает ContentOps без второго пароля. Пароль остаётся ниже; на адресах VPN и tailnet —
-только пароль. Caddy передаёт имя `contentops.gosling-agency.ru` в `Host`, nginx стека ведёт
+только пароль. Внешний nginx передаёт имя `contentops.gosling-agency.ru` в `Host`, nginx стека ведёт
 `/auth/hub/` в `web` (`ops/nginx/contentops.conf`).
 
 - В Hub: у ключа ContentOps (тот, что в `HUB_API_KEY`) — право `signin:contentops`, либо
