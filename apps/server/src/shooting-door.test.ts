@@ -19,7 +19,7 @@ import { call, newKey, OWNER, signIn, type TestServer, testServer } from './test
 
 /**
  * «Съёмка» AS THE SIGNED-IN PERSON (products plan §2.4, §4.5, package C3): a person signed in over
- * Hub's grant reads their own orders through Hub's person's door — fresh, of their realm, even what
+ * Hub's grant reads their own orders through Hub's person's door — fresh, even what
  * ContentOps' background read (its agent key) does not have — and writes a step through it with
  * that grant; Hub decides whose the step is. An own account with no grant reads the last background
  * read and is told why it has no steps. Hub, its sign-in and its door are fakes; every name is made up.
@@ -66,7 +66,7 @@ function order(id: number, fields: Partial<HubCustomOrder> = {}): HubCustomOrder
 class FakeHub implements HubSignin, PersonDoor {
   private readonly live = new Map<string, HubSigninUser>()
   private readonly codes = new Map<string, HubRedeemed>()
-  /** The orders each login reads through the door (its scope and realm, as Hub cuts them). */
+  /** The orders each login reads through the door (its scope, as Hub cuts them). */
   readonly ordersOf = new Map<string, HubCustomOrder[]>()
   /** Who leads which order's shooting: the only login Hub lets take a step of it. */
   readonly leaderOf = new Map<string, string>()
@@ -300,13 +300,7 @@ const step = (as: string, code: string, body: Record<string, unknown>) =>
 beforeAll(async () => {
   server = await testServer({
     secrets: { hub: true, hubBaseUrl: 'https://hub.example' },
-    // Hub's test model is ContentOps' `ari` here by one setting, as `test=smoke` on the VM.
-    hubSignin: {
-      hub,
-      origin: `https://${PUBLIC}`,
-      ownerLogin: OWNER.login,
-      modelMap: { test: 'ari' },
-    },
+    hubSignin: { hub, origin: `https://${PUBLIC}`, ownerLogin: OWNER.login },
     personDoor: hub,
   })
   await setHubPage(server.db, 'lora-1', 'lora-1')
@@ -329,16 +323,16 @@ describe('«Съёмка» as the signed-in person', () => {
     expect(card).toMatchObject({ steps: ['at_model'], steps_note: null })
   })
 
-  it("a model whose Hub slug differs and whose accounts are bound to no Hub page: Hub's answer places the order", async () => {
-    // `ari` here is Hub's `test` (HUB_MODEL_MAP); its accounts carry no hub_page_ref, as `smoke`'s on the VM.
-    hub.modelsOf.set('tkm', ['test'])
-    hub.ordersOf.set('tkm', [
-      order(231, { pageLabel: 'test-1', modelSlug: 'test', state: 'at_model' }),
-      order(232, { pageLabel: 'test-1', modelSlug: 'test', state: 'shot' }),
+  it("a model whose accounts are bound to no Hub page: Hub's answer places the order", async () => {
+    // The accounts of `ari` carry no hub_page_ref here.
+    hub.modelsOf.set('nora', ['ari'])
+    hub.ordersOf.set('nora', [
+      order(231, { pageLabel: 'ari-1', modelSlug: 'ari', state: 'at_model' }),
+      order(232, { pageLabel: 'ari-1', modelSlug: 'ari', state: 'shot' }),
     ])
-    hub.leaderOf.set('K-231', 'tkm')
-    const tkm = await throughHub({ id: 503, username: 'tkm', role: 'content_manager' })
-    const read = await call(server.app, { method: 'GET', url: '/api/v1/ari/hub-orders', as: tkm })
+    hub.leaderOf.set('K-231', 'nora')
+    const nora = await throughHub({ id: 503, username: 'nora', role: 'content_manager' })
+    const read = await call(server.app, { method: 'GET', url: '/api/v1/ari/hub-orders', as: nora })
     expect(read.statusCode, read.body).toBe(200)
     expect(
       HubOrderListSchema.parse(read.json())
@@ -348,7 +342,7 @@ describe('«Съёмка» as the signed-in person', () => {
     const taken = await call(server.app, {
       method: 'POST',
       url: '/api/v1/ari/hub-orders/K-231/steps',
-      as: tkm,
+      as: nora,
       key: newKey(),
       body: { step: 'shot' },
     })

@@ -20,6 +20,7 @@ import { enqueueVideoPrints } from './media/work/print'
 import { enqueueVerifyBlobs, type VerifyReport } from './media/work/verify-blobs'
 import {
   opsAgent,
+  opsCloseHubPerson,
   opsContractor,
   opsCustomCopies,
   opsGrant,
@@ -174,6 +175,7 @@ const USAGE = `usage:
   ops.js hub-agent <name> --code <hub code> | --off   (whose Agency Hub key acts as this agent)
   ops.js person <login> --name <имя> --role manager|reader --models <a,b>   (a temporary password once)
   ops.js grant <login> --models <a,b>      (the models a person already there lacks)
+  ops.js close-hub-person <login>          (a person of Hub's registry whom Hub no longer has)
   ops.js contractor <name> --model <m> [--channel <code>] [--contact <text>] [--format upload|master|compat]
   ops.js switch <integration> <switch>=on|off ...   (ydisk.lora scan=on, agents enabled=on)
   ops.js policy <key> <json|off> [--model <m>] [--page <p>] [--type PPV]   (thresholds, hub_ad_markers…)
@@ -568,6 +570,12 @@ async function main(argv: string[]): Promise<number> {
             .filter(Boolean),
         }),
       )
+      return 0
+    }
+    if (command === 'close-hub-person') {
+      const [login] = positionals
+      if (!login || positionals.length > 1) throw new Error(USAGE)
+      out(await opsCloseHubPerson(db, { login }))
       return 0
     }
     if (command === 'contractor') {

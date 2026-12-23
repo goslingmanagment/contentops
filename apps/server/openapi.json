@@ -13510,15 +13510,6 @@
           "first_day": {
             "type": "boolean"
           },
-          "hub_models": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string"
-            },
-            "additionalProperties": {
-              "$ref": "#/components/schemas/ModelCode"
-            }
-          },
           "password_in_hub": {
             "type": "string"
           }

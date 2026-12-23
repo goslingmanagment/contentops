@@ -9,15 +9,15 @@ import {
 describe("Hub's old addresses into ContentOps' screens", () => {
   it('a post of «Публикации» keeps its card, page, status and window', () => {
     const search = hubEntrySearchSchema.parse({
-      model: 'test',
+      model: 'mia',
       post: 55,
-      page: 'test-1',
+      page: 'mia-1',
       status: 'draft',
       window: 'all',
     })
     expect(publicationsSearchOf(search)).toEqual({
       post: 55,
-      page: 'test-1',
+      page: 'mia-1',
       status: 'draft',
       window: 'all',
     })
@@ -38,11 +38,9 @@ describe("Hub's old addresses into ContentOps' screens", () => {
     expect(statsSearchOf(hubEntrySearchSchema.parse({ days: 14 }))).toEqual({})
   })
 
-  it("opens the model Hub names (mapped here), says when it is not one of the person's, else the last one", () => {
-    const models = ['ari', 'lora', 'smoke']
-    const base = { hubModels: { test: 'smoke' }, models, last: 'ari' }
+  it("opens the model Hub names, says when it is not one of the person's, else the last one", () => {
+    const base = { models: ['ari', 'lora'], last: 'ari' }
     expect(hubEntryTarget({ ...base, asked: 'Lora' })).toEqual({ kind: 'model', model: 'lora' })
-    expect(hubEntryTarget({ ...base, asked: 'test' })).toEqual({ kind: 'model', model: 'smoke' })
     // Hub's Lilly is no model here: said, never Ari's or Lora's posts under her name.
     expect(hubEntryTarget({ ...base, asked: 'Lilly' })).toEqual({ kind: 'missing', asked: 'lilly' })
     expect(hubEntryTarget({ ...base, asked: undefined })).toEqual({ kind: 'model', model: 'ari' })

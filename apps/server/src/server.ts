@@ -61,7 +61,6 @@ export function buildServer(options: ServerOptions) {
     hubSignin,
     ...(options.personDoor ? { personDoor: options.personDoor } : {}),
     ...(options.hubOrdersClient ? { hubOrdersClient: options.hubOrdersClient } : {}),
-    hubModelMap: options.hubSignin?.modelMap ?? {},
     secureCookies: options.publicUrl.startsWith('https:'),
     secrets: options.secrets,
     sourceEnv: options.sourceEnv ?? process.env,

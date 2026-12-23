@@ -9,13 +9,13 @@ import { requireActor } from '../commands'
 import { ApiProblem } from '../errors'
 import type { HandlerRegistry } from '../handlers'
 import type { Services } from '../services'
-import { boundNames, failed, hubSlugOf, personOf } from './publications'
+import { boundNames, failed, personOf } from './publications'
 
 /**
  * «Статистика» (products plan §2.4, package C2): ContentOps' own screen over Hub's Fansly numbers of a model's page —
  * which media are watched, bought, commented. Read AS THE SIGNED-IN PERSON through Hub's person's door: the pages are
- * Hub's answer for the model's Hub slug (the reverse of `HUB_MODEL_MAP`, never `accounts.hub_page_ref`), Fansly ones
- * only — Fansly is where these numbers come from. Nothing is stored here.
+ * Hub's answer for the model's code (never `accounts.hub_page_ref`), Fansly ones only — Fansly is where these numbers
+ * come from. Nothing is stored here.
  */
 
 const DAY_MS = 86_400_000
@@ -46,8 +46,6 @@ export function commentsWindow(window: HubStatsWindow): { from: string; to: stri
 
 export function statsHandlers(services: Services): HandlerRegistry {
   const { db } = services
-  const slugOf = (model: ReturnType<typeof modelOf>) =>
-    hubSlugOf(services.hubSignin?.setup.modelMap, model)
 
   /** The model's Fansly pages as Hub cuts them for the person, named as here when bound. */
   async function pagesOf(
@@ -56,7 +54,7 @@ export function statsHandlers(services: Services): HandlerRegistry {
     model: ReturnType<typeof modelOf>,
   ) {
     const [settings, names] = await Promise.all([
-      door.publicationSettings(grant, slugOf(model)),
+      door.publicationSettings(grant, model.code),
       boundNames(db, model),
     ])
     return settings.pages
