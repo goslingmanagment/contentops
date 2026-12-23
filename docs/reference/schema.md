@@ -1,21 +1,18 @@
 # Схема данных ядра
 
-Сведено 08.09.2026 на коммите `1955e08` по SPEC §4 «Таблицы ядра». Основание:
-четыре независимых проекта того же дня — три варианта (каталог, конвейер и Hub,
-скептик) и проект кодекса (`~/Documents/Codex/2026-09-08/contentops-schema/`).
-Правило сведения: модель версий, составов и истории — из проекта кодекса; каждая
-таблица сверх ядра держится на сценарии из PRD или SPEC; глубина протоколов хранения
-— уровень пилота на одну модель, не объектного хранилища.
+Зачем таблицы устроены так, что между ними держится и какие решения за этим стоят. Колонки, типы, ключи, индексы и
+CHECK здесь не повторяются: их задают миграции `packages/db/migrations`, итог — золотой `packages/db/schema.sql`
+(порождается из миграций, сверяет `generated.test.ts`), списки значений — `packages/db/src/values.ts`. Здесь — то,
+чего из SQL не видно.
 
-Это задание на миграции по этапам PLAN; при расхождении с SPEC §4
-побеждает SPEC. Уточнено 11.09.2026 по итогам конкурентного планирования (два
-независимых планировщика, четыре раунда сверки, решения владельца 11.09): схема §9. При
-расхождении схема §9 сильнее схемы §1–§7; колонки таблицы переходят в миграции и золотой
-`schema.sql` вместе с миграцией её этапа (схема §9.5), и тогда её описание здесь ужимается до
-принципов, транзакций, сценариев и решений. SQL не выполнялся; проверки конкурентности, падений и
-восстановления — PLAN этапы 1–2. Имена таблиц и колонок — латиницей, множественное
-число, snake_case; всё остальное по-русски. Ссылка «§N» без приписки ведёт в SPEC,
-«схема §N» — в раздел этого файла.
+О колонках прав `schema.sql`, о смысле — SPEC §4; внутри файла схема §9 сильнее схемы §1–§7. Ссылка «§N» без
+приписки ведёт в SPEC, «схема §N» — в раздел этого файла. На номера разделов ссылается код («schema §…»): их не
+менять. Имена таблиц и колонок — латиницей, множественное число, snake_case; всё остальное по-русски.
+
+Сведено 08.09.2026 из четырёх независимых проектов (модель версий, составов и истории — из проекта кодекса; каждая
+таблица сверх ядра держится на сценарии из PRD или SPEC; глубина протоколов хранения — уровень пилота на одну модель,
+не объектного хранилища), уточнено 11.09.2026 (схема §9). Поколоночное описание, служившее заданием на миграции,
+убрано 23.12.2026: `git show f06e9083:docs/reference/schema.md`. План этапов («PLAN …») — `git show f06e9083:PLAN.md`.
 
 ## 1. Принципы
 
@@ -66,7 +63,7 @@
     (11.09): значение enum нельзя убрать и нельзя использовать в той транзакции, где
     оно добавлено; один список в коде, тест сверяет с ним каждый CHECK.
 
-## 2. Состав — 68 таблиц (30.10.2026)
+## 2. Состав
 
 | Область | Таблицы |
 |---|---|
@@ -76,7 +73,7 @@
 | Источники, приёмка, фон | `sources`, `source_objects`, `source_paths`, `source_revisions`, `inbox_groups`, `inbox_drafts`, `inbox_draft_candidates`, `web_uploads`, `work_operations`, `legacy_claims`, `legacy_number_claims`, `review_cases` |
 | План и выдача | `ppv_releases`, `posting_plan_rows`, `download_receipts`, `download_receipt_entries` |
 | Размещения и Hub | `placements`, `placement_assets`, `placement_evidence`, `hub_sync_state`, `hub_observations`, `hub_posts`, `hub_post_attachments`, `hub_raw_media`, `hub_vault_albums`, `hub_vault_media` |
-| Заказы кастомов | `custom_orders`, `custom_order_messages`, `custom_order_deliveries`, `custom_order_revisions` |
+| Заказы кастомов и съёмка | Hub: `hub_order_reads`, `hub_order_deliveries`, `hub_order_reports`, `hub_matters`; история: `custom_orders`, `custom_order_messages`, `custom_order_deliveries`, `custom_order_revisions`; `shooting_tasks` |
 | Промо | `contractors`, `promo_deliveries` |
 | Служебные | `idempotency_keys`, `action_log`, `backup_checkpoints` |
 
@@ -92,164 +89,86 @@
 
 ## 3. Таблицы
 
-Изменения 11.09.2026 по таблицам — в схеме §9.2; там, где схема §9 говорит иначе, она сильнее.
-Колонки 13 таблиц `0001_foundation` (схема §9.5) и состояния `storage_operations` сведены
-со схемой §9 30.09.2026. С 30.10.2026 колонки, ключи и ограничения этих 13 таблиц задают
-`packages/db/migrations/0001_foundation.sql` и золотой `packages/db/schema.sql`, 32 таблиц
-этапа 2а — `0002_bytes_sources.sql` и `0003_catalog.sql` (выборы — схема §9.2 «Миграции 0002
-и 0003»), 4 таблиц заказов — `0004_orders.sql` (выборы — схема §9.2 «Миграция 0004»), 5 таблиц
-этапа 3 — `0005_legacy_placements.sql`, 2 таблиц плана — `0006_plan.sql` (выборы — схема §9.2
-«Миграции 0005 и 0006») и 2 таблиц промо — `0007_promo.sql` (выборы — схема §9.2 «Миграция
-0007»); описание ниже — смысл и решения.
+Смысл и решения по таблицам; уточнения 11.09.2026 и выборы, сделанные в миграциях, — схема §9.2, она сильнее.
 
-Сквозные соглашения: `created_at timestamptz NOT NULL DEFAULT now()`;
-`created_by` → `principals` там, где действие инициировал человек или агент;
-`row_version bigint` у всего, что правит человек на экране (запрос несёт ожидаемую
-версию, потерянное обновление даёт конфликт); FK `ON DELETE RESTRICT`.
+Сквозное: `created_by` → `principals` там, где действие инициировал человек или агент; `row_version` — у всего, что
+правит человек на экране (запрос несёт ожидаемую версию, потерянное обновление даёт конфликт); FK — `ON DELETE
+RESTRICT`.
 
 ### 3.1. Модель и доступ
 
-**`models`** — корень изоляции и рядов ID (§4, §11.1). `id`, `code` (`lora`;
-UNIQUE; в URL, поэтому `admin` и `auth` запрещены), `title`, `title_genitive` («Лоры» — «ждём
-от Лоры»), `timezone` (`Europe/Moscow`), `created_at`, `archived_at`, `row_version`.
-Счётчика изменений каталога нет: индекс — view `catalog_index`, браузер обновляет
-снимок модели целиком по ETag (§12.0).
+**`models`** — корень изоляции и рядов ID (§4, §11.1). `code` стоит в URL, поэтому `admin` и `auth` запрещены;
+`title_genitive` — «Лоры» для «ждём от Лоры». Счётчика изменений каталога нет: индекс — view `catalog_index`, браузер
+обновляет снимок модели целиком по ETag (§12.0).
 
-**`accounts`** — страница модели (§4). `id`, `model_id`, `code` (`lora-1`, `lora-of`;
-UNIQUE глобально — код попадает в имена файлов), `platform` (`fansly | onlyfans`),
-`title`, `handle` (ник страницы на площадке), `position` (порядок страниц модели),
-`hub_page_ref` (UNIQUE; по нему приходят строки Hub), `week_norm jsonb`
-(норма недели, §4; проверяется по `schema_version`), `default_assignee_id`,
-`default_uniq_level`, `archived_at`, `row_version`. UNIQUE `(model_id, code)`.
-Политики второго человека нет: на OnlyFans ставится только объект с `has_second_person =
-false`; отмеченный и не проверенный — нет (§7).
+**`accounts`** — страница модели (§4). `code` (`lora-1`, `lora-of`) уникален глобально: он попадает в имена файлов.
+По `hub_page_ref` приходят строки Hub; `week_norm` — норма недели (§4), проверяется по `schema_version`. Политики
+второго человека нет: на OnlyFans ставится только объект с `has_second_person = false`; отмеченный и не проверенный —
+нет (§7).
 
-**`surfaces`** — место публикации на странице (§4, §7).
-`id`, `model_id`, `account_id`, `kind` (`wall | fyp | story | vault | mass_dm`),
-`auto_match boolean`. Внешнего промо-канала среди поверхностей нет: у него нет процесса
-и источника факта (30.10.2026).
-CHECK `auto_match = false OR kind IN ('wall','fyp','vault')` — исключение сториз и
-рассылки из автосверки (решение 06.09) держится схемой;
-UNIQUE `(account_id, kind)`; UNIQUE
-`(model_id, account_id, id)` — цель FK `(model_id, account_id, surface_id)` у строк
-плана и размещений: поверхность всегда своей страницы.
+**`surfaces`** — место публикации на странице (§4, §7). Внешнего промо-канала среди поверхностей нет: у него нет
+процесса и источника факта (30.10.2026). `auto_match` возможен только у стены, FYP и vault: исключение сториз и
+рассылки из автосверки (решение 06.09) держится схемой. Строки плана и размещения ссылаются на поверхность вместе со
+страницей: поверхность всегда своей страницы.
 
-**`promo_channels`** — папки каналов раздела «Промо» (§7.1). `id`, `model_id`, `code`,
-`title`, `archived_at`, `row_version`. UNIQUE `(model_id, code)`.
+**`promo_channels`** — папки каналов раздела «Промо» (§7.1).
 
-**`principals`** — люди и агенты (§11.1). `id`, `kind` (`human | agent`), `login`
-(UNIQUE), `display_name`, `gender` (`f | m`; форма глагола в ленте: «отметила»; у агента
-может быть пусто), `role` (`owner | manager | reader`), `password_hash`
-(argon2; CHECK только у людей), `ui_skin` (`blue | focus`, по умолчанию `blue`; вид
-интерфейса, DESIGN §7.10), `disabled_at`, `created_at`, `row_version`; связь с человеком
-Agency Hub для «Войти через хаб» (SPEC §11.1, `0020_hub_signin`): `hub_user_id` (id в хабе,
-UNIQUE, только у людей) и `hub_login` (логин в хабе для показа); связь агента с агентом хаба
-(SPEC §11.1, `0021_hub_agent_keys`): `hub_agent_code` (код агента в хабе, UNIQUE, только у агентов) —
-ключ хаба этого агента действует как этот принципал.
+**`principals`** — люди и агенты (§11.1). `gender` — форма глагола в ленте («отметила»), у агента может быть пусто;
+`ui_skin` — вид интерфейса (DESIGN §7.10). «Войти через хаб»: `hub_user_id` — id человека в хабе, `hub_login` — его
+логин там для показа; у человека с `hub_person_code` роль и модели задаёт Hub (`0023_hub_people`). `hub_agent_code` —
+код агента в хабе: ключ хаба этого агента действует как этот принципал (`0021_hub_agent_keys`).
 
-**`principal_grants`** — область прав (§11.1): права на модель, прав на страницу нет.
-`id`, `principal_id`, `model_id`, `granted_at`, `granted_by`, `revoked_at`.
-Частичный UNIQUE `(principal_id, model_id) WHERE revoked_at IS NULL` — один живой
-грант. Историческая выдача остаётся строкой.
+**`principal_grants`** — права на модель, прав на страницу нет (§11.1). Живой грант на пару «человек — модель» один,
+прошлые выдачи остаются строками.
 
-**`sessions`** — парольные сессии людей, 30 дней (§12.0): `id`, `principal_id`,
-`token_hash` (UNIQUE), `user_agent`, `created_at`, `expires_at`, `last_seen_at`, `revoked_at`,
-`replaced_by_id`; у сессии, открытой через хаб, — `hub_grant` (непрозрачный ответ хаба для
-повторной проверки) и `hub_checked_at` (последнее «вошёл» от хаба), её токен — с префиксом
-`hub.` и своим видом хэша (SPEC §11.1). **`api_tokens`** — токены агентов: `id`, `principal_id`, `name`,
-`token_hash` (UNIQUE), `token_prefix`, `created_at`, `expires_at`, `revoked_at`,
-`last_used_at`. **`hub_agent_calls`** — каждый вызов ключом хаба агента (SPEC §11.1): `id`, `at`,
-`agent_code`, `principal_id` (связанный агент; пусто — связи нет), `method`, `url`, `request_id`,
-`outcome` (`ok | not_linked`), `held` (хаб молчал, держался последний ответ); только вставка, ни
-ключа, ни его отпечатка.
+**`sessions`** — парольные сессии людей, 30 дней (§12.0). У сессии через хаб — `hub_grant` (непрозрачный ответ хаба
+для повторной проверки) и `hub_checked_at` (последнее «вошёл» от хаба); её токен — с префиксом `hub.` и своим видом
+хэша (§11.1). **`api_tokens`** — токены агентов. **`hub_agent_calls`** — каждый вызов ключом хаба агента (§11.1):
+пустой `principal_id` — связи нет, `held` — хаб молчал, держался последний ответ; только вставка, ни ключа, ни его
+отпечатка.
 
-**`id_counters`** — живой счётчик (§4.1, §6.4). PK `(model_id, type)`,
-`next_number integer CHECK (>= 1)` (начальный задаёт bootstrap),
-`legacy_reserved_at timestamptz?`, `legacy_reserved_work_id?` (работа `import_parse`,
-поставившая отметку), `updated_at`. Выдача:
-`UPDATE … SET next_number = next_number + 1 … RETURNING next_number - 1` в
-транзакции принятия. Легаси: `reserve(model, type, n)` поднимает счётчик до
-`GREATEST(next_number, n + 1)`; сам номер занимает строка `content_items`.
-`legacy_reserved_at` ставит работа `import_parse` после полного прохода по читаемым
-источникам (этап 3, §6.4) или bootstrap для типа без легаси; пока он пуст у типа, у
-которого по конфигурации есть легаси, приёмка номер не выдаёт.
+**`id_counters`** — живой счётчик (§4.1, §6.4), начальный номер задаёт bootstrap. Выдача: `UPDATE … SET next_number =
+next_number + 1 … RETURNING next_number - 1` в транзакции принятия. Легаси: резерв поднимает счётчик до
+`GREATEST(next_number, n + 1)`, сам номер занимает строка `content_items`. `legacy_reserved_at` ставит работа
+`import_parse` после полного прохода по читаемым источникам (§6.4) или bootstrap для типа без легаси; пока он пуст у
+типа, у которого по конфигурации есть легаси, приёмка номер не выдаёт.
 
-**`policy_settings`** — пороги §13 и выключатели SPEC §8. `id`, `model_id?` (NULL —
-глобальная строка: выключатели и пороги защиты входа SPEC §11.1; общий запрет
-сильнее разрешения по модели), `account_id?`, `item_type?`, `key`, `value jsonb?`,
-`updated_at`, `updated_by`, `row_version`. UNIQUE NULLS NOT DISTINCT `(model_id, account_id,
-item_type, key)`; CHECK: строка без модели не несёт `account_id`. Приоритет:
-модель+аккаунт+тип → модель+аккаунт → модель+тип → модель → глобально; SQL NULL —
-не задано, то есть выключено; JSON `null` отклоняется; валидатор на каждый ключ;
-сидов нет. Выключатели SPEC §8: `hub.receive`, `hub.auto_match`, `hub.publish`
-(публикация через Hub, с 5б), `ydisk.scan`, `dropbox.scan`, `agents.enabled`, `agents.token.<id>`,
-`fyper.enabled`, `annotation.*` (SPEC §8.3). Пауза очереди «Состояния» — `queue.<очередь>`
-(`fetch`, `preview`, `compress`, `frames`, `copies`; только глобальная строка): медиаобработка —
-ядро, поэтому без строки очередь работает, держит её только явное `false` владельца
-(«Пауза»), исполнитель проверяет его перед каждой попыткой (с 1а, решение по принципу MVP
-30.10.2026). Пороги и настройки: `too_early_days`,
-`phash_suggest_threshold`, `video_suggest_threshold`, `intake_auto_accept`,
-`hub_candidate_tolerance`, `hub_exact_duration_ms`, `hub_wait_window`,
-`hub_not_out_window`, `hub_vault_recheck` (SPEC §7), `hub_ad_markers` (признаки рекламы
-чужой страницы) и `vault_bins` (корзины vault: `FYP YYYY-MM`, `Lifestyle`, PPV) — у
-страницы (SPEC §7), `import_batch_scope` (схема §9.7); входы импорта легаси у модели —
-`legacy.registry` (выгрузка реестра PPV текстом) и `legacy.vault_albums` (названия альбомов
-vault, прочитанные агентом в Hub, — улики SXT-010/011) и `legacy.label.<метка>` (страница
-метки старых имён, подтверждённая КМ: страницы, номер поста дня или «страница неизвестна»),
-этап 3, 30.10.2026; `legacy.not_content` (`{"paths": […]}` — пути снимка, которые не
-контент: без заявок и черновика, SPEC §6.3), 03.11.2026.
-Порог меняется строкой, не миграцией; решения хранят снимок разрешённых значений и
-версий, прошлые значения — в журнале.
+**`policy_settings`** — пороги §13 и выключатели §8. Строка без модели — глобальная: выключатели и пороги защиты
+входа (§11.1); общий запрет сильнее разрешения по модели. Приоритет: модель+аккаунт+тип → модель+аккаунт →
+модель+тип → модель → глобально; SQL NULL — не задано, то есть выключено; JSON `null` отклоняется; валидатор на каждый
+ключ (`values.ts`); сидов нет. Порог меняется строкой, не миграцией; решения хранят снимок разрешённых значений и
+версий, прошлые значения — в журнале. Что неочевидно по имени ключа:
 
-**`pipeline_versions`** — что означает строка `pipeline_version`. `version` (PK),
-`ffmpeg`, `svtav1`, `libvips`, `sharp`, `phash_algo`, `master_recipe jsonb`
-(CRF 24, preset 6, tune 1, qm, GOP — §9.2), `rendition_recipes jsonb` (§9.3),
-`recipe_digests jsonb` (по каждому виду, мастер тоже вид, — хэш канонического JSON его
-рецепта и версий инструментов, которыми он собирается; у копии для платформы четыре:
-с метаданными и без, из SDR и из HDR — `platform`, `platform.stripped`, `platform.hdr`,
-`platform.hdr.stripped`, SPEC §9.3), `activated_at`,
-`is_current` (частичный UNIQUE — ровно одна). Смена профиля мастера или производной —
-новая строка и новый `pipeline_version`; ключ производной и `blob_probes` — по
-`recipe_digest` своего вида, а не по общей версии, поэтому правка миниатюр пересобирает
-фоном только миниатюры (30.10.2026).
+- `queue.<очередь>` — пауза очереди «Состояния»; только глобальная строка. Медиаобработка — ядро, поэтому без строки
+  очередь работает, держит её только явное `false` владельца, исполнитель проверяет его перед каждой попыткой
+  (30.10.2026);
+- у страницы — `hub_ad_markers` (признаки рекламы чужой страницы, схема §9.6) и `vault_bins` (корзины vault: `FYP
+  YYYY-MM`, `Lifestyle`, PPV; §7);
+- у модели, входы импорта легаси, — `legacy.registry` (выгрузка реестра PPV текстом), `legacy.vault_albums` (названия
+  альбомов vault, прочитанные агентом в Hub, — улики SXT-010/011), `legacy.label.<метка>` (страница метки старых имён,
+  подтверждённая КМ: страницы, номер поста дня или «страница неизвестна»), `legacy.not_content` (`{"paths": […]}` —
+  пути снимка, которые не контент: без заявок и черновика, §6.3), `import_batch_scope` (схема §9.7).
+
+**`pipeline_versions`** — что означает строка `pipeline_version`: версии инструментов, рецепты мастера (§9.2) и
+производных (§9.3). `recipe_digests` — по каждому виду (мастер тоже вид) хэш канонического JSON его рецепта и версий
+инструментов, которыми он собирается; у копии для платформы их четыре: с метаданными и без, из SDR и из HDR. Смена
+профиля — новая строка; ключ производной и `blob_probes` — по `recipe_digest` своего вида, а не по общей версии,
+поэтому правка миниатюр пересобирает фоном только миниатюры (30.10.2026).
 
 ### 3.2. Каталог
 
 **`content_items`** — объект каталога (§4, §4.1).
 
-| Колонка | Тип | Смысл |
-|---|---|---|
-| `id`, `model_id` | uuid | PK `(model_id, id)` |
-| `type` | text | `PPV SET SXT CUS FYP LIFE RAW PRM` |
-| `number` | integer | публичный номер; форма с паддингом вычисляется |
-| `title` | text? | русское название (naming §4); статус — в `annotation_fields` |
-| `title_en` | text? | необязательное короткое английское название, 2–5 слов, словарь как в хэштегах vault (naming §4); отдельный статус — в `annotation_fields` |
-| `description` | text? | описание; оно же заметки КМ для разметки (§8.3; отдельного поля «заметка» нет, DESIGN) |
-| `ppv_kind` | text? | `bundle \| dm`; CHECK только у PPV |
-| `raw_purpose` | text? | назначение пачки RAW: `fyp \| ppv \| mass_dm \| unknown` |
-| `shot_on` | date? | день съёмки (EXIF или подтверждённый) |
-| `cover_membership_id` | uuid? | обложка карточки; FK отложенный |
-| `has_second_person` | boolean? | флаг «второй человек в кадре» (§4, §7); пусто — не проверено (схема §9.2) |
-| `name_in_media` | text? | `yes \| no \| unknown` — «имя есть / нет» у CUS без заказа; у CUS с заказом значение берётся из `custom_orders.name_in_media` |
-| `created_from_group_id` | uuid? | группа приёмки, из которой создан; связь «объект ← приёмка» — только здесь и в `inbox_drafts.applied_*` |
-| `origin` | text | `intake \| import \| manual` |
-| `merged_into_item_id` | uuid? | при слиянии — выживший объект |
-| `deleted_at/by`, `delete_reason` | ? | tombstone |
-| `search_tsv` | tsvector STORED | `title`, `title_en` и описание, русский и английский |
-| `row_version`, `created_at/by`, `updated_at` | | |
-
-Slug в `content_items` не хранится: при скачивании вычисляется из заполненного
-`title_en`, иначе — фиксированным транслитом `title` (naming §4).
-
-Ключи: UNIQUE `(model_id, type, number)` — действует и на tombstone;
-UNIQUE `(model_id, created_from_group_id)` — одна группа даёт не больше одного
-объекта (две команды по половинам папки не создадут две карточки);
-CHECK `(type = 'PPV') = (ppv_kind IS NOT NULL)`;
-CHECK `merged_into_item_id IS NULL OR deleted_at IS NOT NULL`;
-составной FK на `merged_into_item_id` — слияние только внутри модели.
-Индексы: `(model_id, type, number)`; `(model_id, updated_at DESC)`; частичный
-`(model_id, type) WHERE deleted_at IS NULL`; GIN `search_tsv`;
-`(model_id, shot_on)`.
+- Публичный ID с паддингом вычисляется, хранится `number`; номер занят и у tombstone.
+- `title_en` — необязательное короткое английское название, 2–5 слов, словарь как в хэштегах vault (naming §4); у
+  `title` и `title_en` отдельный статус в `annotation_fields`. Slug не хранится: при скачивании вычисляется из
+  заполненного `title_en`, иначе — фиксированным транслитом `title` (naming §4).
+- `description` — оно же заметки КМ для разметки (§8.3); отдельного поля «заметка» нет.
+- `has_second_person` — «второй человек в кадре» (§4, §7); пусто — не проверено (схема §9.2).
+- `name_in_media` — «имя есть / нет» у CUS без заказа; у CUS с заказом значение берётся из заказа.
+- `created_from_group_id` — связь «объект ← приёмка» есть только здесь и в `inbox_drafts.applied_*`. Одна группа даёт
+  не больше одного объекта: две команды по половинам папки не создадут две карточки.
+- `merged_into_item_id` — выживший объект; слияние только внутри модели, слитый объект — всегда tombstone.
 
 Смена типа после выдачи номера — не UPDATE: правильная переклассификация создаёт
 новый объект с новым номером и перенаправление, файлы переходят в него (членства снимаются
@@ -257,303 +176,153 @@ CHECK `merged_into_item_id IS NULL OR deleted_at IS NOT NULL`;
 переходит к новому объекту — SPEC §4.1. Удалённый объект (не слитый и не сменивший тип)
 возвращается с тем же номером снятием tombstone (30.10.2026).
 
-**`assets`** — логический файл (§4). `id`, `model_id`, `created_in_item_id`
-(неизменяемый; объект, в котором файл появился), `media_kind` (`video | image`),
-`current_version_id`, `variant_kind` (`none | uniq`), `variant_no?`, `uniq_level?`
-(`soft | trim | mirror`), `retired_at`, `created_at/by`.
-FK `(model_id, id, current_version_id)` → `asset_versions (model_id, asset_id, id)`
-DEFERRABLE; CHECK `(variant_kind = 'uniq') = (variant_no IS NOT NULL AND uniq_level IS NOT NULL)`;
-частичный UNIQUE `(model_id, created_in_item_id, variant_no) WHERE variant_kind = 'uniq'` —
-`FYP-0012/u2`. Уникальная версия FYP — отдельный ассет с происхождением от мастера;
-её переделка — следующая версия этого ассета (`u2_v2`). Самостоятельный новый монтаж
-— новый объект.
+**`assets`** — логический файл (§4); `created_in_item_id` — объект, в котором он появился, неизменяем. Уникальная
+версия FYP (`FYP-0012/u2`) — отдельный ассет с происхождением от мастера; её переделка — следующая версия этого ассета
+(`u2_v2`). Самостоятельный новый монтаж — новый объект.
 
-**`asset_versions`** — неизменяемая редакция (§3, §4). `id`, `model_id`, `asset_id`,
-`version_no` (с 1), `master_sha256` → `blobs`, `source_sha256?`, `source_revision_id?`,
-`work_id?` (какая работа создала), `duration_ms`, `width`, `height` (фактические,
-§9.3), `created_at/by`.
-UNIQUE `(model_id, asset_id, version_no)`; UNIQUE `(model_id, asset_id, id)`;
-индекс `(master_sha256)` — «какие версии держат этот блоб».
-Уникальности по `(asset_id, master_sha256)` нет: повторное принятие прежних байт —
-законная новая редакция. Строки не обновляются и не удаляются.
+**`asset_versions`** — неизменяемая редакция (§3, §4): строки не обновляются и не удаляются. Уникальности по
+`(asset_id, master_sha256)` нет: повторное принятие прежних байт — законная новая редакция. Размеры — фактические
+(§9.3).
 
-**`item_memberships`** — участие файла в объекте (§4, §7.1).
+**`item_memberships`** — участие файла в объекте (§4, §7.1): роль, номер порядковой роли (`pic07`), отбор и порядок.
 
-| Колонка | Смысл |
-|---|---|
-| `id`, `model_id`, `item_id`, `asset_id` | связь; `item_id` и `asset_id` неизменяемы |
-| `kind` | `owned \| reference`; ссылка — подборка `PRM` |
-| `role` | `master teaser pic raw ed clip thumb cap` (naming §3) |
-| `ordinal` | номер порядковой роли `pic07`; CHECK `(role IN pic,raw,ed,clip) = (ordinal IS NOT NULL)` |
-| `variant_no` | номер уникальной версии: 0 — базовый файл, 2 — `u2`; хендл (`ed07`, `u2`) не хранится, считается в view и коде (схема §9.2) |
-| `display_position` | порядок показа; NULL у снятого |
-| `selected` | отобран (кадры сета, §4) |
-| `life_use` | `feed \| chats \| both` — только LIFE (§4); ставится по кадру, статус поля `purpose` — у версии (`version_id`) |
-| `pinned_version_id` | только для `reference`; NULL — следовать текущей версии |
-| `added_at/by`, `removed_at`, `row_version` | |
+- `kind = 'reference'` — ссылка подборки `PRM`; под правила «роль подходит типу» и «хендл не повторяется» ссылки не
+  попадают — подборка держит два мастера и `ed`, `teaser` чужих объектов. `pinned_version_id` — только у ссылки, пусто
+  — следовать текущей версии.
+- Под-хендл `SET-069/ed07` никогда не достаётся другому файлу, в том числе после снятия; повторное добавление того же
+  файла восстанавливает прежнюю строку. Хендл (`ed07`, `u2`) не хранится, считается в view и коде (схема §9.2).
+- Владелец у файла один — одно живое членство `owned`.
+- `life_use` — только LIFE (§4), ставится по кадру; статус поля `purpose` — у версии.
+- Отбор и порядок принадлежат членству: перестановка в подборке не трогает сет.
 
-Ключи: частичный UNIQUE NULLS NOT DISTINCT `(model_id, item_id, role, ordinal,
-variant_no) WHERE kind = 'owned'` — навсегда, включая снятые: под-хендл `SET-069/ed07`
-никогда не достаётся другому файлу (повторное добавление того же файла восстанавливает
-прежнюю строку); ссылки `reference` под этот ключ и под CHECK «роль подходит типу» не
-попадают — подборка `PRM` держит два мастера и `ed`, `teaser` чужих объектов;
-UNIQUE `(model_id, item_id, asset_id)`; частичный UNIQUE `(model_id, asset_id)
-WHERE kind = 'owned' AND removed_at IS NULL` — владелец один;
-UNIQUE `(model_id, item_id, display_position) DEFERRABLE` — перестановка одной
-транзакцией; FK `(model_id, asset_id, pinned_version_id)` → `asset_versions`.
-Индексы: `(model_id, item_id, removed_at, display_position)`;
-`(model_id, asset_id, removed_at)` — «где ещё этот кадр».
-Отбор и порядок принадлежат членству: перестановка в подборке не трогает сет.
+**`asset_manifests`** и **`asset_manifest_entries`** — закрытый состав версий (§4, §7, §7.1, §8.2): план, скачивание,
+передача, сдача. Состояния нет — состав вставляется закрытым одной короткой транзакцией без медиа-операций (схема
+§9.2); правка закрытого состава — новый состав. `*_snapshot` — хендл, отбор и назначение кадра на момент закрытия.
 
-**`asset_manifests`** и **`asset_manifest_entries`** — закрытый состав версий (§4, §7,
-§7.1, §8.2). Заголовок: `id`, `model_id`, `purpose`
-(`plan | download | delivery | submission`), `origin_item_id?`, `entry_count`,
-`created_at/by`; состояния нет — состав вставляется закрытым одной короткой транзакцией
-без медиа-операций (схема §9.2), потребители ссылаются на `(model_id, manifest_id)`.
-Строки: `id`, `model_id`, `manifest_id`,
-`position`, `item_id`, `membership_id?`, `asset_id`, `asset_version_id`,
-`handle_snapshot`, `selected_snapshot?`, `life_use_snapshot?`.
-UNIQUE `(model_id, manifest_id, position)`; FK `(model_id, asset_id, asset_version_id)`
-→ `asset_versions (model_id, asset_id, id)`; FK на членство. Правка закрытого состава —
-новый состав.
-
-**`aliases`** — историческая ссылка (§4, §6.3, naming §9). `id`, `model_id`, `kind`
-(`legacy_path | legacy_name | legacy_id | sub_handle | merged_id | vault_album |
-tg_card | resource_id | registry_row`), `value_raw`,
-`value_norm` (STORED: `lower(normalize(value_raw, NFC))`), `item_id?`, `asset_id?`,
-`source_object_id?`, `note`, `created_at/by`. CHECK ровно одна цель из `item_id` /
-`asset_id`.
-Уникальности по значению нет: старый `PPV-032` относился к трём папкам; повтор
-импорта не плодит строки благодаря UNIQUE NULLS NOT DISTINCT
-`(model_id, kind, value_norm, item_id, asset_id)`.
-Индексы: `(model_id, value_norm)`; GIN `pg_trgm (value_norm)`.
-Алиасы, включая исходные пути и имена файлов, видит каждый, кто видит модель (решение
+**`aliases`** — историческая ссылка (§4, §6.3, naming §9): старый путь, имя, ID, под-хендл, слитый ID, альбом vault,
+карточка Telegram, строка реестра. Цель ровно одна — объект или файл. Уникальности по значению нет: старый `PPV-032`
+относился к трём папкам. Алиасы, включая исходные пути и имена файлов, видит каждый, кто видит модель (решение
 владельца 30.10.2026: ник фана в старом имени не прячется).
 
-**`provenance`** — происхождение (§2.1 п. 5, §4). `id`, `model_id`, `relation`
-(`montage_from | uniq_from | teaser_from | frame_from | processed_from |
-ppv_from_custom | extracted_from | remaster_from | split_from | merged_from |
-reencoded_from`; `extracted_from` — «выделен из» сырья, §6.1),
-`child_item_id?`, `child_version_id?`, `parent_item_id?`, `parent_version_id?`,
-`params jsonb` (уровень и номер уникальной версии, диапазоны нарезки), `basis`,
-`work_id?`, `voided_by_id?`, `created_at/by`. CHECK ровно один ребёнок и ровно один
-родитель; UNIQUE NULLS NOT DISTINCT по пяти полям связи; составные FK на все концы.
-Объектные связи (`PPV ← CUS`) и связи версий (`ed07 v1 ← raw07 v1`) в одной
-таблице с типизированными концами. Цикл проверяется в коде под блокировкой объектов.
-Индексы в обе стороны; частичный по `relation = 'ppv_from_custom'` для плашки
-«готов для PPV».
+**`provenance`** — происхождение (§2.1 п. 5, §4): объектные связи (`PPV ← CUS`) и связи версий (`ed07 v1 ← raw07 v1`)
+в одной таблице с типизированными концами, ровно один ребёнок и один родитель. `extracted_from` — «выделен из» сырья
+(§6.1); `params` — уровень и номер уникальной версии, диапазоны нарезки. Цикл проверяется в коде под блокировкой
+объектов. По `ppv_from_custom` считается плашка «готов для PPV».
 
-**`tags`** и **`item_tags`** (§8.3, naming §4). Словарь: `id`, `model_id?` (NULL —
-общий известный тег), `slug`, `label_ru`, `tag_group?` (`action | attribute | mood`),
-`merged_into_tag_id?`, `created_at/by`. UNIQUE NULLS NOT DISTINCT `(model_id, slug)`.
-Свободный тег живёт в своей модели (подсказки одной модели не раскрывают текст
-другой); группу ему можно проставить позже. Связь: `model_id`, `item_id`, `tag_id`,
-`source` (`ai | human | import`), `group_at_import?`, `added_at/by`;
-PK `(model_id, item_id, tag_id)`; индекс `(model_id, tag_id)` для сочетаний.
+**`tags`** и **`item_tags`** (§8.3, naming §4). Тег без модели — общий известный; свободный живёт в своей модели
+(подсказки одной модели не раскрывают текст другой), группу ему можно проставить позже.
 
-**`annotation_fields`** — статус каждого поля разметки (§5, §8.3).
-Цель — ровно одна из `item_id?`, `version_id?`, `group_id?`, `draft_id?` (ключ и FK —
-схема §9.2); `field` — `title | title_en | description | tags |
-chronology | purpose | second_person`; `value_version bigint`
-(растёт при каждой записи значения), `confirmed_value_version?`, `confirmed_at/by`,
-`suggested_by_run_id?`, `updated_at/by`. Статус вычисляется:
-`confirmed` ⇔ `confirmed_value_version = value_version`. Ручная правка поля —
-значение + `value_version + 1` + подтверждение одним действием только в этом поле.
-«Подтвердить всю разметку» получает с экрана список `(field, value_version)` и
-подтверждает ровно их; появившееся после нажатия значение остаётся черновиком.
-Статусы группы и черновика при принятии переносятся на объект и версию (UPDATE цели),
-чтобы название сета, набранное до сжатия сорока фото, не потеряло подтверждения.
+**`annotation_fields`** — статус каждого поля разметки (§5, §8.3); цель — объект, версия, группа или черновик.
+`value_version` растёт при каждой записи значения. Статус вычисляется: `confirmed` ⇔ `confirmed_value_version =
+value_version`. Ручная правка поля — значение + `value_version + 1` + подтверждение одним действием только в этом
+поле. «Подтвердить всю разметку» получает с экрана список `(field, value_version)` и подтверждает ровно их;
+появившееся после нажатия значение остаётся черновиком. Статусы группы и черновика при принятии переносятся на объект
+и версию (UPDATE цели), чтобы название сета, набранное до сжатия сорока фото, не потеряло подтверждения.
 
-**`annotation_runs`** — запрос разметки (§8.3, §12.0): один запрос к одному поставщику об
-одном объекте на одной стадии. `id`, `model_id`, `item_id`, `version_id?` (версия мастера,
-чьи кадры видел запрос; пусто у фото нескольких файлов), `stage`, `parent_run_id?` (чей ответ
-был входом), `attempt`, `route_position` (0 — поставщик маршрута, 1 — запасной), `probe`
-(замер: предложения только сравниваются), `route` (`PPV.observe` или `probe`), `provider`,
-`model_name`, `prompt_version`, `input_sha256`, `config_digest`, `params jsonb` (ссылки на
-отправленные кадры, спрошенные поля и их увиденные версии), `frames_count`, `withheld_count`,
-`billing_scope`, `state`, `reserved_usd`, `cost_usd`, `tokens jsonb`, `request_sha256`,
-`request_bytes`, `provider_request_id`, `sent_at`, `outcome_unknown`, `error_code`,
-`refusal_reason`, `error`, `raw_response jsonb`, `work_id?`, `created_at`, `finished_at`.
-UNIQUE `(model_id, item_id, input_sha256, config_digest, attempt)`: новая попытка — новая строка
-и только после сбоя без ответа поставщика (429, 5xx, сеть); после отказа и неизвестного исхода
-того же входа тому же поставщику больше нет. Вход — версия объекта; разметка черновиков приёмки
-до мастера (вход — проверенный source) добавляется в 8б.
+**`annotation_runs`** — один запрос к одному поставщику об одном объекте на одной стадии (§8.3, §12.0); вход — версия
+объекта. `route_position` 0 — поставщик маршрута, 1 — запасной; `probe` — замер: предложения только сравниваются.
+Новая попытка — новая строка и только после сбоя без ответа поставщика (429, 5xx, сеть); после отказа и неизвестного
+исхода того же входа тому же поставщику больше нет. Подробнее — схема §9.8.
 
-**`annotation_suggestions`** — предложение запуска по полю или причина, по которой его нет:
-`id`, `model_id`, `run_id`, `field` (поля разметки, `platform_texts`, а также `observations` и
-`facts` — входы следующих стадий, в поля не попадают), `value jsonb?`, `refusal_reason?`
-(ровно одно из двух), `applied_at?`, `applied_value_version?`. UNIQUE `(model_id, run_id,
-field)`. Применение — `UPDATE annotation_fields … WHERE value_version = <увиденная> AND
-confirmed_value_version IS DISTINCT FROM value_version` (поле ещё черновик той версии, что
-видел запуск): запоздалый ответ ИИ физически не может затереть подтверждённое.
+**`annotation_suggestions`** — предложение запуска по полю или причина, по которой его нет, ровно одно из двух;
+`observations` и `facts` — входы следующих стадий, в поля не попадают. Применение — `UPDATE annotation_fields …
+WHERE value_version = <увиденная> AND confirmed_value_version IS DISTINCT FROM value_version`: запоздалый ответ ИИ
+физически не может затереть подтверждённое.
 
-**`chronology_entries`** — хронология по минутам (§8.3, PRD §5). `id`, `model_id`,
-`item_id`, `asset_version_id`, `at_ms`, `end_ms?`, `text`, `source`, `run_id?`,
-`frame_artifact_id?` (кадр — кандидат в тизер), `tsv STORED`.
-UNIQUE `(model_id, asset_version_id, at_ms)`; индексы `(model_id, item_id, at_ms)`,
-GIN `tsv`. Статус хронологии — строка `annotation_fields` с `version_id`:
-после перемонтажа подтверждённая хронология v1 остаётся при v1 и показывается как
-«подтверждено для прежней версии», v2 размечается заново черновиком. Поиск отвечает
-версией и минутой.
+**`chronology_entries`** — хронология по минутам (§8.3, PRD §5). Статус — строка `annotation_fields` с `version_id`:
+после перемонтажа подтверждённая хронология v1 остаётся при v1 и показывается как «подтверждено для прежней версии»,
+v2 размечается заново черновиком. Поиск отвечает версией и минутой.
 
-**`platform_texts`** — продающие тексты и `platform_title` (PRD §5, naming §4). `id`,
-`model_id`, `item_id`, `platform` (`generic | fansly | onlyfans`), `account_id?`,
-`locale`, `variant_no`, `title`, `body`, `value_version`, `confirmed_value_version?`,
-`confirmed_at/by`, `source`, `run_id?`. UNIQUE NULLS NOT DISTINCT
-`(model_id, item_id, platform, account_id, locale, variant_no)`. Два английских
-варианта PPV — строки `generic/en/1` и `generic/en/2`; вариант для аккаунта — своя
-строка с происхождением от общей. В имена файлов и vault-альбомы не попадает.
+**`platform_texts`** — продающие тексты и `platform_title` (PRD §5, naming §4). Два английских варианта PPV — строки
+`generic/en/1` и `generic/en/2`; вариант для аккаунта — своя строка с происхождением от общей. В имена файлов и
+vault-альбомы не попадает.
 
 ### 3.3. Байты и производные
 
-**`blobs`** — неизменяемые байты (§2.1 п. 4, §9.1). `sha256 bytea` PK
-(CHECK `octet_length = 32`), `byte_size`, `mime`, `ext` (нижний регистр), `media_kind`,
-`storage_key` (UNIQUE; `blobs/sha256/ab/cd/<hex>.<ext>`), `state`
-(`present | purged | missing | corrupt`), `registered_at`, `purged_at`, `verified_at`.
-Строка никогда не удаляется — иначе `verify-blobs` не отличит «удалили осознанно» от
-«потеряли байты».
-Карантина нет: байты без ссылок удаляет только команда владельца по отчёту
-`verify-blobs` (30.10.2026). `backed_up_at` и индекс очереди бэкапа добавляет миграция
-бэкапа (схема §9.5).
-Счётчик ссылок не хранится: «нуль ссылок» — одна SQL-функция `blob_is_referenced`
-по списку из принципа 6, и тест, который сверяет этот список с каталогом FK.
+**`blobs`** — неизменяемые байты (§2.1 п. 4, §9.1), файл — `blobs/sha256/ab/cd/<hex>.<ext>`. Строка никогда не
+удаляется — иначе `verify-blobs` не отличит «удалили осознанно» от «потеряли байты». Карантина нет: байты без ссылок
+удаляет только команда владельца по отчёту `verify-blobs` (30.10.2026). Счётчик ссылок не хранится: «нуль ссылок» —
+одна SQL-функция `blob_is_referenced` по списку из принципа 6, и тест, который сверяет этот список с каталогом FK.
 
-**`blob_probes`** — ffprobe и EXIF по ключу `(sha256, kind, recipe_digest)`
-(§12.0): `duration_ms`, `width`, `height`, `rotation`, `fps_num`, `fps_den`,
-`video_codec`, `pix_fmt`, `bit_rate`, `is_hdr`, `audio_tracks jsonb`,
-`shot_at timestamptz?`, `shot_at_local timestamp?`, `shot_tz?` (EXIF без зоны не
-превращается в выдуманный UTC), `camera jsonb`, `raw jsonb`, `computed_at`.
-Индексы `(duration_ms, width, height)` — кандидаты по данным Hub (§7); `(shot_at)`.
+**`blob_probes`** — ffprobe и EXIF по ключу `(sha256, kind, recipe_digest)` (§12.0). `shot_at_local` без `shot_tz` —
+EXIF без зоны: в выдуманный UTC он не превращается.
 
-**`blob_phashes`** — перцептивный хэш фото (§6.2, §12.0). PK `(sha256, algorithm,
-algo_version, normalization)`, `phash bit(64)`, `computed_at`. Подсказка «похоже на
-фото № 7 из сета 69» ищется по версиям текущей модели полным проходом с
-`bit_count(phash # :probe)`; порог — `policy_settings` `phash_suggest_threshold` в процентах
-похожести, как на экране «Пороги»: 90 — различаются не больше 6 из 64 бит. Ничего не объединяет.
+**`blob_phashes`** — перцептивный хэш фото (§6.2, §12.0). Подсказка «похоже на фото № 7 из сета 69» ищется по версиям
+текущей модели полным проходом с `bit_count(phash # :probe)`; порог `phash_suggest_threshold` — в процентах похожести,
+как на экране «Пороги»: 90 — различаются не больше 6 из 64 бит. Ничего не объединяет.
 
-**`video_prints`** — отпечаток ролика (§6.2, миграция 0016): `sha256` байтов, из которых
-собрано превью (исходник черновика или версии, как `rendition_generations.input_sha256`),
-`algorithm`, `algo_version` (PK вместе), `duration_ms` — длительность картинки (видеодорожки
-превью, не контейнера), `frames bit(64)[]` — pHash десяти кадров в серединах десяти равных
-частей ролика, `computed_at`. Индекс `(algorithm, algo_version, duration_ms)`: сравниваются
-отпечатки с длительностью в пределах `max(500 мс, 2 %)`. Расстояние двух отпечатков — медиана
-расстояний кадров (нижняя из десяти); порог — `video_suggest_threshold` в процентах похожести,
-как у фото. Ничего не объединяет: близкий отпечаток даёт кандидата `similar_video` и ◆
-`video_copy` черновика.
+**`video_prints`** — отпечаток ролика (§6.2, `0016_video_prints`): pHash десяти кадров в серединах десяти равных
+частей ролика. `sha256` — байты, из которых собрано превью (исходник черновика или версии, как
+`rendition_generations.input_sha256`); `duration_ms` — длительность картинки (видеодорожки превью, не контейнера).
+Сравниваются отпечатки с длительностью в пределах `max(500 мс, 2 %)`. Расстояние двух отпечатков — медиана расстояний
+кадров (нижняя из десяти); порог — `video_suggest_threshold` в процентах похожести, как у фото. Ничего не объединяет:
+близкий отпечаток даёт кандидата `similar_video` и ◆ `video_copy` черновика.
 
-**`master_checks`** — как и чем получен мастер (§9.2): что сделано (`decision`), исход
-проверки (`verdict`), кадры, звук, метаданные, размеры, время, отчёт; индекс
-`(master_sha256)`. Колонки, списки, ключ и правило приёмки — схема §9.2.
+**`master_checks`** — как и чем получен мастер (§9.2): что сделано, исход проверки, отчёт. Правило приёмки — схема
+§9.2.
 
-**`storage_operations`** — намерение записать или удалить байты, чтобы падение
-между файловой операцией и записью в БД было обнаружимо. `id`, `kind`
-(`put | purge`), `blob_sha256`, `from_key`, `to_key`,
-`state` (`intent | started | fs_done | committed | failed | cancelled`; отменить
-можно только `intent`, SPEC §4.2), `owner`, `started_at`,
-`finished_at`, `error`. Частичный UNIQUE активной операции по `blob_sha256`.
-Порядок `put`: временный файл на том же томе → проверка и хэш → `fsync` файла →
-`rename` без замены → `fsync` каталогов → `blobs.state = 'present'` в БД. Удаление
-(`purge`, только командой владельца): `intent` в БД → `started` в БД → удаление файла →
-`fs_done` → `purged` в БД. Файловых замков на SHA нет:
-байты пишет и удаляет один процесс, а мастер с живой версией не удаляется вообще.
+**`storage_operations`** — намерение записать или удалить байты, чтобы падение между файловой операцией и записью в БД
+было обнаружимо; отменить можно только `intent` (§4.2), активная операция на блоб одна. Порядок `put`: временный файл
+на том же томе → проверка и хэш → `fsync` файла → `rename` без замены → `fsync` каталогов → `blobs.state = 'present'`
+в БД. Удаление (`purge`, только командой владельца): `intent` в БД → `started` в БД → удаление файла → `fs_done` →
+`purged` в БД. Файловых замков на SHA нет: байты пишет и удаляет один процесс, а мастер с живой версией не удаляется
+вообще.
 
-**`original_copies`** — где лежит оригинал вне ПК (SPEC §9.4, миграция `0027`, 24.11.2026).
-`model_id`, `id` (PK вместе); ровно одно из `source_revision_id` (ревизия облачной папки
-модели, не участник архива) и `web_upload_id`; `place` (`yandex | dropbox | mega`), `role`
-(`origin | copy`; `origin` — только у ревизии и только Я.Диск или Dropbox), `remote` (имя
-rclone у копии; у источника пусто), `path`, `object_ref` (ID узла MEGA, `id@rev` Dropbox,
-SHA-256 или MD5 ревизии Я.Диска), `byte_size`, `seen_md5`, `seen_sha256`,
-`seen_dropbox_hash`, `copied_at`, `verified_at`, `verified_by`, `last_seen_at`,
-`missing_since`, `unseen_since` (с `0028`: первая целая ночная сверка, что не нашла проверенный
-объект; следующая, не раньше чем через 20 часов, ставит `missing_since`), `attempts`,
-`next_try_at`, `error`, `created_at`, `updated_at`. UNIQUE по
-оригиналу и облаку (частичные `original_copies_revision_place` и
-`original_copies_upload_place`); очередь проверки — индекс по `next_try_at` у
-непроверенных и не пропавших. Проверка требует `verified_by`, `object_ref`, `byte_size` и хотя
-бы одну сумму; триггер `original_copies_identity` снимает её вместе с суммами, если меняется
-`object_ref` или `byte_size`, а та же команда не записала новую. Неизменны `model_id`, `id`,
-ссылка на оригинал, `place`, `role`. Журнала-триггера нет: проверки пишут таблицу каждую
-ночь, журнал — строки `action` команд (`originals.seed`, `originals.switch`). Пишут её работы
-`originals_copy`, `originals_check` и `originals_audit` роли `worker` (общие, без модели; слот
-`originals`); `originals_free` того же слота её только читает и по ней освобождает диск ВМ
-(журнал — `originals.release`, `originals.remove`). Копия в Dropbox самой модели (архив Я.Диска, веб-загрузки) — строка `place =
-'dropbox', role = 'copy'`; её `object_ref` — ID файла Dropbox (`id:…`), он при перезаписи не
+**`original_copies`** — где лежит оригинал вне ПК (§9.4, миграции `0027`–`0030`). Оригинал — ревизия облачной папки
+модели (не участник архива) или веб-загрузка. `role = 'origin'` — сам источник, только у ревизии и только Я.Диск или
+Dropbox; `remote` — имя rclone у копии. `object_ref` — ID узла MEGA, `id@rev` Dropbox, SHA-256 или MD5 ревизии
+Я.Диска. `unseen_since` — первая целая ночная сверка, что не нашла проверенный объект; следующая, не раньше чем через
+20 часов, ставит `missing_since`. Проверка требует `verified_by`, `object_ref`, `byte_size` и хотя бы одну сумму;
+триггер `original_copies_identity` снимает её вместе с суммами, если меняется `object_ref` или `byte_size`, а та же
+команда не записала новую. Журнала-триггера нет: проверки пишут таблицу каждую ночь, журнал — строки `action` команд
+(`originals.seed`, `originals.switch`). Пишут её работы `originals_copy`, `originals_check` и `originals_audit` роли
+`worker` (общие, без модели; слот `originals`); `originals_free` того же слота её только читает и по ней освобождает
+диск ВМ (журнал — `originals.release`, `originals.remove`). Копия в Dropbox самой модели (архив Я.Диска,
+веб-загрузки) — `place = 'dropbox', role = 'copy'`; её `object_ref` — ID файла Dropbox (`id:…`), он при перезаписи не
 меняется, поэтому проверку держит ещё и `seen_dropbox_hash`.
 
-**`rendition_generations`** — физическая сборка производной (§9.1, §9.3). `id`; ключ
-производной — `master_sha256?`, `kind` (`preview | poster | thumb320 | thumb640 |
-preview2048 | frames | platform`), `recipe_digest` вида, `meta_stripped` — и `is_active`
-(частичный UNIQUE по ключу `WHERE is_active`, схема §9.1); `input_kind` (`source |
-master`), `input_sha256`, `state` (`building | ready | failed | evicted`), `work_id?`,
-`created_at`, `ready_at`, `bound_at`. Готовая копия отдаётся из кэша, повторно не
-кодируется. Первое поколение превью, миниатюр и
-кадров строится из source при приёмке, когда хэша мастера ещё нет: `master_sha256` пуст,
-адрес — по `id` поколения. После проверки мастера поколение один раз привязывается к
-ключу (`bound_at`), адрес не меняется. Пересборка из мастера или по новому рецепту вида —
-новое поколение; `is_active` переключается, прежнее поколение отдаётся, пока новое не
-собрано, и не подменяется другими байтами под прежним адресом. Промо-копии и совместимой
-копии H.264 среди производных нет: промо берёт копию для платформы или мастер, совместимая
-копия — выдача (схема §3.5).
+**`rendition_generations`** — физическая сборка производной (§9.1, §9.3); ключ производной — хэш мастера, вид,
+`recipe_digest` вида и `meta_stripped`, активное поколение по ключу одно. Готовая копия отдаётся из кэша, повторно не
+кодируется. Первое поколение превью, миниатюр и кадров строится из source при приёмке, когда хэша мастера ещё нет:
+`master_sha256` пуст, адрес — по `id` поколения. После проверки мастера поколение один раз привязывается к ключу
+(`bound_at`), адрес не меняется. Пересборка из мастера или по новому рецепту вида — новое поколение; `is_active`
+переключается, прежнее поколение отдаётся, пока новое не собрано, и не подменяется другими байтами под прежним
+адресом. Промо-копии и совместимой копии H.264 среди производных нет: промо берёт копию для платформы или мастер,
+совместимая копия — выдача (схема §3.5).
 
-**`rendition_artifacts`** — файл внутри поколения. `id`, `generation_id`, `name`
-(из манифеста производных §9.3: `preview.mp4`, `thumb-640.webp`, `frames/0042.webp`),
-`output_sha256`, `byte_size`, `mime`, `width`, `height`, `duration_ms`, `frame_ms?`,
-`storage_key` (UNIQUE; `derived/gen/<generation_id>/<name>`), `state`
-(`ready | evicted | missing`), `created_at`, `last_used_at`.
-UNIQUE `(generation_id, name)`; UNIQUE `(id, output_sha256)` — для квитанций выдачи.
-Адрес наружу `/api/v1/<model>/g/<generation_id>/<name>` проверяет права по версии или
-черновику, к которым относится поколение, и лишь потом `X-Accel-Redirect`.
-Удаление файла меняет `state`, описание остаётся: квитанция выдачи всегда знает, что
+**`rendition_artifacts`** — файл внутри поколения, `derived/gen/<generation_id>/<name>`; имя — из манифеста
+производных §9.3 (`preview.mp4`, `thumb-640.webp`, `frames/0042.webp`). Адрес наружу
+`/api/v1/<model>/g/<generation_id>/<name>` проверяет права по версии или черновику, к которым относится поколение, и
+лишь потом `X-Accel-Redirect`. Удаление файла меняет `state`, описание остаётся: квитанция выдачи всегда знает, что
 именно уходило.
 
 ### 3.4. Источники, приёмка, фон
 
-**`sources`** — откуда приходят байты и метаданные (§4, §6.1, §6.3). `id`,
-`model_id`, `kind` (`yandex_disk | dropbox | web_upload | legacy_metadata`, схема §9.7; оба
-облачных — за одним интерфейсом источника, SPEC §6.1), `label`,
-`credentials_ref` (имя переменной окружения; сам токен в БД
-не хранится), `root_path` (папка модели у источника, из конфигурации bootstrap), `read_only`,
-`enabled`. UNIQUE `(model_id, label)`;
-CHECK `kind NOT IN ('yandex_disk', 'dropbox') OR read_only` — инвариант §2.1 п. 6 в схеме;
-у облачного источника `root_path` и `credentials_ref` обязательны. Курсор свежих изменений и
-начало последнего полного обхода — в `report` последней успешной работы `scan` источника
-(потоки `scan:<источник>` раз в 5 мин и `scan-full:<источник>` раз в сутки), отдельной
-таблицы состояния скана нет (2в, 30.10.2026).
-Локальная копия легаси — не вид источника: путь — переменная `LEGACY_SOURCE_ROOT`, байты
+**`sources`** — откуда приходят байты и метаданные (§4, §6.1, §6.3); оба облачных — за одним интерфейсом источника,
+`legacy_metadata` — схема §9.7. `credentials_ref` — имя переменной окружения, сам токен в БД не хранится; `root_path`
+— папка модели у источника, из конфигурации bootstrap. Облачный источник всегда `read_only` — инвариант §2.1 п. 6 в
+схеме. Курсор свежих изменений и начало последнего полного обхода — в `report` последней успешной работы `scan`
+источника (потоки `scan:<источник>` раз в 5 мин и `scan-full:<источник>` раз в сутки), отдельной таблицы состояния
+скана нет (2в, 30.10.2026). Локальная копия легаси — не вид источника: путь — переменная `LEGACY_SOURCE_ROOT`, байты
 читаются как та же ревизия Я.Диска (`verified_route = local_copy`).
 
-**`source_objects`** — внешний ресурс (§4, §6.1). `id`, `model_id`, `source_id`,
-`resource_id?` (ID файла у источника: `resource_id` Я.Диска или `id` Dropbox), `upload_id?`
-(веб), `current_path`, `current_name`, `is_dir`,
-`parent_id?`, `archive_revision_id?`, `archive_entry_no?` (член распакованного архива:
-`(ревизия архива, номер входа)`, а не только имя — одинаковые имена внутри ZIP различимы,
-схема §9.7; снимок записывает их из оглавления ZIP без распаковки, путь — путь архива, `/` и
-путь внутри),
-`current_revision_id?`, `first_seen_at`, `last_seen_at`, `gone_since?`.
-Частичные UNIQUE `(model_id, source_id, resource_id)` и
-`(model_id, archive_revision_id, archive_entry_no)`; путь не уникален — на старом пути
-может появиться новый ресурс. Индексы `(model_id, last_seen_at)`, GIN `pg_trgm` по
-`current_path` (поиск по старому пути, §11.2).
+**`source_objects`** — внешний ресурс (§4, §6.1); `resource_id` — ID файла у источника (`resource_id` Я.Диска или `id`
+Dropbox). Путь не уникален — на старом пути может появиться новый ресурс. Член архива — `(ревизия архива, номер
+входа)`, а не только имя: одинаковые имена внутри ZIP различимы (схема §9.7); снимок записывает их из оглавления ZIP
+без распаковки, путь — путь архива, `/` и путь внутри.
 
-**`source_paths`** — история путей и имён (§6.1: rename/move). `id`, `model_id`,
-`source_object_id`, `path_raw`, `path_nfc`, `name`, `first_seen_at`, `last_seen_at`.
-UNIQUE `(model_id, source_object_id, path_nfc)`. Переименование даёт новую строку и
-алиас у привязанного ассета, не новый черновик.
+**`source_paths`** — история путей и имён (§6.1: rename/move). Переименование даёт новую строку и алиас у привязанного
+ассета, не новый черновик. Сравнивается `path_nfc`.
 
-**`source_revisions`** — наблюдённое состояние байтов (§6.1 «новое и
-изменившееся»). `id`, `model_id`, `source_object_id`, `sequence_no`, `md5?` (Я.Диск),
-`content_hash?` и `remote_rev?` (Dropbox), `byte_size`, `remote_created_at?` (время
-появления в источнике: `created` Я.Диска, `server_modified` Dropbox; по нему дата прихода
-и срок старых кастомов), `remote_modified_at?`, `remote_shot_at?` (время съёмки от источника:
-EXIF Я.Диска, `media_info` Dropbox), `media_type?` (`media_type` Я.Диска; у Dropbox и членов
-архива — по расширению), `crc32?` (член архива: CRC-32 из оглавления ZIP), `detected_at`,
-`scan_work_id?`, `source_sha256?`,
-`verified_at?` (сумма источника сошлась: MD5 Я.Диска или `content_hash` Dropbox; SHA-256
-посчитан), `verified_route`
-(`download | local_copy | upload`), `previous_id?`, `frozen_by_work_id?` и `frozen_path?`
-(ревизию закрепил снимок `scan:freeze` и путь, на котором он её видел; пишутся вместе и один
-раз, SPEC §6.3: снимок — эти строки в базе, полнота листинга каталогов — в `report` работы).
-Член архива — тоже ревизия: размер без сжатия и CRC-32 из оглавления.
+**`source_revisions`** — наблюдённое состояние байтов (§6.1 «новое и изменившееся»). `remote_created_at` — время
+появления в источнике (`created` Я.Диска, `server_modified` Dropbox): по нему дата прихода и срок старых кастомов;
+`remote_shot_at` — время съёмки от источника (EXIF Я.Диска, `media_info` Dropbox). `verified_at` — сумма источника
+сошлась (MD5 Я.Диска или `content_hash` Dropbox) и SHA-256 посчитан. `frozen_by_work_id` и `frozen_path` — ревизию
+закрепил снимок `scan:freeze` и путь, на котором он её видел (§6.3). Член архива — тоже ревизия: размер без сжатия и
+CRC-32 из оглавления. Уникальности по MD5 или SHA нет: A→B→A — три ревизии. Скачивание относится к конкретной ревизии
+с ожидаемыми MD5 и размером: если файл изменился во время скачивания, байты не приписываются старой ревизии, создаётся
+следующая. Повтор неизменившегося состояния только обновляет `last_seen_at` у объекта. Локальная копия легаси — способ
+чтения той же ревизии Я.Диска, не второй источник.
 
 Снимок (`apps/server/src/intake/freeze.ts`, 2в, 30.10.2026) — работа `scan` с
 `dataset = 'freeze'`, `scope` = источник, `work_key = scan:freeze:<дата>` (одна на модель и
@@ -567,61 +336,42 @@ EXIF Я.Диска, `media_info` Dropbox), `media_type?` (`media_type` Я.Дис
 `archives_read`, `unreadable_archives`, `members` (знаменатель участников), `pinned`,
 `pinned_before` (закреплены более ранним снимком), `complete`. Выгрузка реестра — JSONL по
 команде (`ops.js freeze-export`).
-UNIQUE `(model_id, source_object_id, sequence_no)`; UNIQUE `(model_id,
-source_object_id, id)`; уникальности по MD5 или SHA нет: A→B→A — три ревизии.
-Индекс `(model_id, source_sha256)` — точные дубли (§6.2). Скачивание относится к
-конкретной ревизии с ожидаемыми MD5 и размером: если файл изменился во время
-скачивания, байты не приписываются старой ревизии, создаётся следующая.
-Повтор неизменившегося состояния только обновляет `last_seen_at` у объекта.
-Локальная копия легаси — способ чтения той же ревизии Я.Диска, не второй источник.
 
-**`inbox_groups`** — папка или кластер как единица принятия (§4, §6.1, §6.3). `id`,
-`model_id`, `source_id`, `group_key` — всегда с ID папки у источника, не путь:
-`folder:<id папки>`, `exif-day:<id папки>:2026-08-07`, `upload-window:<id папки>:…`,
-`single:<id файла>`, `split:<uuid>`, у веб-загрузки — `upload:<upload-id первого файла>`
-(`manual`, источник `web_upload` «Веб-загрузка» модели заводится при первой загрузке);
-`grouping` (`folder | exif_day | upload_cluster |
-single | manual`; правило группировки — одно, SPEC §6.1; `manual` — новый файл в принятой
-папке «отдельным объектом»),
-`folder_object_id?`, `evidence jsonb`, `discovered_at`,
-`closed_at`, `row_version`. UNIQUE `(model_id, source_id, group_key)`. Созданный объект
-находится по `content_items.created_from_group_id`. Группа — предложение с уликами, до принятия её
-можно разделить или объединить вручную. Разметка полей будущего объекта ведётся на
-группе (`annotation_fields` с `group_id`) и переносится на объект; значения —
-колонки группы, как в образце 1б: `proposed_type`, `proposed_title`, `proposed_title_en?`,
-`proposed_description`, `proposed_tags jsonb`, `proposed_ppv_kind`, `proposed_purpose`,
-`has_second_person`, `custom_order_id?`, у промо — `proposed_channel_id?` (канал из пути
-`9. SMM` или «Канал ▾») и `proposed_collection_id?` (пусто — новая подборка; `0013_inbox_promo`).
-Разметка агента (SPEC §6.1, `0032_inbox_markup`): `markup jsonb?` (уверен, вопрос, причина,
-«не контент», проверки, сообщения переписки), `markup_drafts uuid[]?` — открытые черновики, для
-которых она написана (другой набор — разметка устарела и не отдаётся), `markup_by?` (FK
-`principals`), `markup_at?`; все четыре заданы вместе или пусты.
-Одиночный файл — группа из одного черновика
-(`single`), поэтому `inbox_drafts.group_id` обязателен. ИИ предлагает оба названия
-вместе; человек или агент утверждает каждое поле. `proposed_title_en` при принятии
-переносится в `content_items.title_en`; отсутствие английского названия приёмку
-не блокирует.
+**`inbox_groups`** — папка или кластер как единица принятия (§4, §6.1, §6.3).
+
+- `group_key` — всегда с ID папки у источника, не путь: `folder:<id папки>`, `exif-day:<id папки>:2026-08-07`,
+  `upload-window:<id папки>:…`, `single:<id файла>`, `split:<uuid>`, у веб-загрузки — `upload:<upload-id первого
+  файла>` (источник `web_upload` «Веб-загрузка» модели заводится при первой загрузке). Правило группировки одно (§6.1);
+  `manual` — веб-загрузка и новый файл в принятой папке «отдельным объектом».
+- Группа — предложение с уликами, до принятия её можно разделить или объединить вручную. Одиночный файл — группа из
+  одного черновика, поэтому `inbox_drafts.group_id` обязателен. Созданный объект находится по
+  `content_items.created_from_group_id`.
+- Разметка полей будущего объекта ведётся на группе: значения — колонки `proposed_*`, статусы — `annotation_fields` с
+  `group_id`; при принятии переносятся на объект. ИИ предлагает оба названия вместе; человек или агент утверждает
+  каждое поле. Отсутствие английского названия приёмку не блокирует.
+- У промо — `proposed_channel_id` (канал из пути `9. SMM` или «Канал ▾») и `proposed_collection_id` (пусто — новая
+  подборка; `0013_inbox_promo`). Заказ — либо старый `custom_order_id`, либо `hub_order_code`.
+- Разметка агента (§6.1, `0032_inbox_markup`): `markup` (уверен, вопрос, причина, «не контент», проверки, сообщения
+  переписки) и `markup_drafts` — открытые черновики, для которых она написана: другой набор — разметка устарела и не
+  отдаётся.
 
 **`inbox_drafts`** — черновик приёмки с момента обнаружения (§5, §6.1).
 
-| Колонка | Смысл |
-|---|---|
-| `id`, `model_id`, `group_id` | одиночный файл — группа из одного черновика |
-| `source_revision_id?` / `web_upload_id?` / `from_version_id?` | ровно одно; UNIQUE по первым двум — одна ревизия = один черновик; `from_version_id` (составной FK на принятую версию) — «PPV из кастома как есть», «мастер PPV» и «исходник фупа» из сырья (SPEC §6.1): мастер и отметка проверки берутся из неё, повтор держит Idempotency-Key |
-| `origin` | `disk_scan \| web_upload \| legacy_import \| archive \| derived` |
-| `state` | `discovered \| processing \| ready \| resolved` (предварительно, §13) |
-| `outcome?` | `new_item \| append \| alias \| rejected`; CHECK `(state = 'resolved') = (outcome IS NOT NULL)` |
-| `priority` | новое и мелкое вперёд, старый корпус фоном (§12.0) |
-| `discovered_at`, `ready_at`, `decided_at/by` | |
-| `md5`, `byte_size`, `path`, `preview_url_at` | копия для экрана «Приехало» до скачивания |
-| `source_sha256?`, `master_sha256?`, `master_verified_at?` | шаги 1 и 3 фона |
-| `master_is_source` | мастер — сам исходник без перекодирования (§9.2; когда — схема §9.2 `master_checks`) |
-| `proposed_role`, `proposed_ordinal`, `proposed_life_use?` | предложение шага 4 для файла, у лайфа — и назначение кадра; поля будущего объекта — на группе |
-| `target_item_id?`, `target_asset_id?` | для «дополнение»: объект и, если это новая версия, файл |
-| `duplicate_of_version_id?` | для «дубль-алиас» |
-| `blocked_reason?` | `ambiguous_order \| video_in_set \| id_collision \| cross_model_dup \| master_failed \| needs_type \| source_unavailable \| deferred \| which_frame \| row_changed \| archive_split \| video_copy` (◆ «Похоже на ролик»: отпечаток ролика близок к принятому ролику модели, ответ — «Это копия» или «Отдельный объект», SPEC §6.2; ◆ «Разделить архив?»: в архиве старого Я.Диска несколько частей, этап 3; ◆ «Подставить монтаж в строку?»: монтаж загружен для строки плана, которая уже не ждёт — отменена или занята; ◆ «К какому кадру?»: обработанный кадр, чьё имя не найдено в квитанциях выдачи, SPEC §6.1; найденный — `ed` с номером исходного кадра и происхождением `processed_from`) |
-| `applied_item_id?`, `applied_version_id?` | результат принятия |
-| `reject_reason`, `error`, `row_version`, `search_tsv STORED` | |
+- Источник ровно один: ревизия, веб-загрузка или `from_version_id` — принятая версия («PPV из кастома как есть»,
+  «мастер PPV» и «исходник фупа» из сырья, §6.1): мастер и отметка проверки берутся из неё, повтор держит
+  Idempotency-Key. Одна ревизия = один черновик.
+- `priority` — новое и мелкое вперёд, старый корпус фоном (§12.0). `md5`, `byte_size`, `path`, `preview_url_at` —
+  копия для экрана «Приехало» до скачивания.
+- `source_sha256`, `master_sha256`, `master_verified_at` — шаги 1 и 3 фона; `master_is_source` — мастер — сам исходник
+  без перекодирования (§9.2; когда — схема §9.2 `master_checks`).
+- `proposed_role`, `proposed_ordinal`, `proposed_life_use` — предложение для файла; поля будущего объекта — на группе.
+  `target_*` — для «дополнение», `duplicate_of_version_id` — для «дубль-алиас», `applied_*` — результат принятия.
+- `blocked_reason`: `video_copy` — ◆ «Похоже на ролик», отпечаток близок к принятому ролику модели, ответ — «Это
+  копия» или «Отдельный объект» (§6.2); `archive_split` — ◆ «Разделить архив?», в архиве старого Я.Диска несколько
+  частей; `row_changed` — ◆ «Подставить монтаж в строку?», монтаж загружен для строки плана, которая уже не ждёт —
+  отменена или занята; `which_frame` — ◆ «К какому кадру?», имя обработанного кадра не найдено в квитанциях выдачи
+  (§6.1; найденный — `ed` с номером исходного кадра и происхождением `processed_from`); `source_unavailable` и
+  `deferred` — схема §9.7.
 
 Цепочка (2в, 30.10.2026): обнаружение ставит `fetch:<ревизия>`; `fetch` кладёт сверенные байты
 в `TMP_ROOT/staging/<sha256>.<ext>`, пишет `source_sha256` ревизии и черновика и ставит
@@ -641,135 +391,76 @@ single | manual`; правило группировки — одно, SPEC §6.1
 RAW — всё сырьё; PRM — клипы и фото подборки канала: новой или выбранной (SPEC §7.1, с
 03.11.2026; до того подборки собирались только в «Промо»).
 
-CHECK `outcome NOT IN ('new_item','append') OR master_verified_at IS NOT NULL` —
-«принять можно только с проверенным мастером» (§6.1); для дубля и отказа мастер не
-нужен. Индексы: `(model_id, state, priority DESC, discovered_at)`; частичный
-`(model_id, blocked_reason) WHERE blocked_reason IS NOT NULL`; `(master_sha256)`,
-`(source_sha256)`; GIN `search_tsv` — черновик сразу в поиске (PRD §5).
-Черновик не удаляется: объект и версия ссылаются на него. Ошибка фона и отказ
-человека — разные поля.
+Принять можно только с проверенным мастером (§6.1); для дубля и отказа мастер не нужен. Черновик сразу в поиске (PRD
+§5). Черновик не удаляется: объект и версия ссылаются на него. Ошибка фона и отказ человека — разные поля.
 
-**`inbox_draft_candidates`** — кандидаты-связи с уликами (§6.1, §6.2, §8.2). `id`,
-`model_id`, `draft_id`, `kind` (`order | existing_item | exact_duplicate |
-similar_photo | similar_video | legacy_id | source_parent | content_type`), `order_id?`, `item_id?`,
-`version_id?`, `score`, `signals jsonb` (reply, имя, раздел, `resource_id`,
-длительность, окно), `evidence_refs jsonb` (`tg:…`, путь), `conflicts_with uuid[]`,
-`chosen`, `chosen_at/by`, `dismissed_at`.
-UNIQUE NULLS NOT DISTINCT `(model_id, draft_id, kind, order_id, item_id, version_id)`;
-частичный UNIQUE `(model_id, draft_id, kind) WHERE chosen`. Совпадение только по
-длительности и дате автоматически не выбирается (§8.2).
+**`inbox_draft_candidates`** — кандидаты-связи с уликами (§6.1, §6.2, §8.2): заказ (старый или `hub_order_code`),
+объект, версия; `signals` — reply, имя, раздел, `resource_id`, длительность, окно; `evidence_refs` — `tg:…`, путь.
+Выбранный кандидат каждого вида один. Совпадение только по длительности и дате автоматически не выбирается (§8.2).
 
-**`web_uploads`** — веб-загрузка (§6.1). `id`, `model_id`, `upload_id`,
-`principal_id`, `client_filename`, `declared_kind` (`fyp_edit | teaser |
-processed_frames | master_version | other`), `target_item_id?`, `plan_row_id?`
-(задача; исходники берутся из её `input_manifest_id`), `size_expected`,
-`bytes_received`, `sha256?`, `state` (`receiving | received | verified |
-registered | failed | abandoned`), `tmp_key`, `error`, `created_at`,
-`completed_at`, `raw_released_at?`, `raw_archive_ref?` (добавлены в `0026_storage_safety`:
-сырой исходник зарегистрированной веб-загрузки удерживается `blob_is_referenced` до
-освобождения; с `0030_originals_free` — любой, и отклонённой, и алиаса: `raw_released_at` ставит
-работа `originals_free`, когда обе копии загрузки проверены, а `raw_archive_ref` — JSON
-`{"sha256", "copies": [{place, remote, path, object_ref, verified_at}]}`). UNIQUE `(model_id, upload_id)`; частичный индекс незавершённых. Черновик
-загрузки — `inbox_drafts.web_upload_id` (UNIQUE: одна загрузка — один черновик); обратной
-ссылки нет.
-Порядок: файл докачан и сверен → блоб в `blobs/` → черновик обычной приёмки.
-Как это сделано (2в, 30.10.2026): строка заводится при создании загрузки tus (`receiving`,
-`tmp_key = inbox/web/<model>/<upload-id>/data` под `DATA_ROOT`), `bytes_received` пишется после
-каждого куска, `received` — когда пришли все байты. Команда `POST …/uploads` сверяет размер,
-считает SHA-256 и ссылкой переносит файл в `blobs/` по протоколу хранилища (`verified`, хэш);
-затем одной транзакцией — группа и по черновику на загрузку (`registered`), с целью — там же
-принятие. Блобом становится и «Другое», видео тоже: `encode_master` читает его из `blobs/`, в
-`staging/` веб-загрузка не кладётся. Отмена в лотке — `abandoned`; сбой регистрации — `failed`
-с `error`; брошенная загрузка остаётся `receiving`, уборки пока нет.
+**`web_uploads`** — веб-загрузка (§6.1). `plan_row_id` — задача; исходники берутся из её `input_manifest_id`. Одна
+загрузка — один черновик (`inbox_drafts.web_upload_id`), обратной ссылки нет. Сырой исходник зарегистрированной
+загрузки, и отклонённой, и алиаса, удерживает `blob_is_referenced`, пока пуст `raw_released_at`: его ставит работа
+`originals_free`, когда обе копии загрузки проверены, а `raw_archive_ref` — JSON `{"sha256", "copies": [{place,
+remote, path, object_ref, verified_at}]}` (`0026_storage_safety`, `0030_originals_free`). Порядок: файл докачан и
+сверен → блоб в `blobs/` → черновик обычной приёмки. Как это сделано (2в, 30.10.2026): строка заводится при создании
+загрузки tus (`receiving`, `tmp_key = inbox/web/<model>/<upload-id>/data` под `DATA_ROOT`), `bytes_received` пишется
+после каждого куска, `received` — когда пришли все байты. Команда `POST …/uploads` сверяет размер, считает SHA-256 и
+ссылкой переносит файл в `blobs/` по протоколу хранилища (`verified`, хэш); затем одной транзакцией — группа и по
+черновику на загрузку (`registered`), с целью — там же принятие. Блобом становится и «Другое», видео тоже:
+`encode_master` читает его из `blobs/`, в `staging/` веб-загрузка не кладётся. Отмена в лотке — `abandoned`; сбой
+регистрации — `failed` с `error`; брошенная загрузка остаётся `receiving`, уборки пока нет.
 
 **`work_operations`** — фоновая работа в доменной таблице (§5, §12.0).
 
-| Колонка | Смысл |
-|---|---|
-| `id`, `model_id?` | модель пуста у общесистемных (`verify_blobs`, `backup`, `originals_check`, `originals_audit`, `originals_copy`, `originals_free`) |
-| `kind` | каждый вид ровно одной роли (SPEC §12.0). `worker`: `scan \| fetch \| hash \| unpack_archive \| import_parse \| register \| propose \| export \| hub_sync \| hub_history \| hub_publish \| hub_orders \| annotate \| verify_blobs \| backup \| originals_check \| originals_audit \| originals_copy \| originals_free` (последние четыре — проверка копий оригиналов, ночная сверка облаков, запись копий и освобождение диска ВМ по ним, свой слот `originals`, SPEC §9.4); `worker-video`: `derive_video \| encode_master \| verify_master \| render \| uniq_render \| render_compat \| extract_frame \| video_print`; `worker-image`: `derive_image`. `derive_*` — один проход: ffprobe или EXIF, превью, миниатюры, кадры, у фото и pHash, у видео отпечаток из превью прохода (SPEC §12.0, §6.2); `video_print` — отпечаток ролика, принятого раньше отпечатков, из готового превью: `worker-video` ставит их при старте с приоритетом −10, ниже всего, кроме проверки хранилища; `hub_history` — проход по истории страницы Fansly (на OnlyFans прохода нет); `hub_publish` — загрузка файлов, черновик, утверждение и отмена своей публикации Hub (5б); под `COPY_JOBS=1` рядом с кодерами — то, чего ждёт КМ: `render` (копия для платформы), `render_compat` (совместимая H.264), `extract_frame` (кадр в полном размере) |
-| `work_key` | естественный ключ: `fetch:<revision>`, `master:<source_sha>:<recipe>`, `uniq:<parent_version>:<level>:<n>`, `export:<receipt>` |
-| `draft_id?`, `source_revision_id?`, `asset_version_id?`, `manifest_id?`, `receipt_id?`, `generation_id?`, `account_id?` | типизированные цели |
-| `dataset?`, `scope?`, `window_from?`, `window_to?` | входы опроса Hub и бэкапа; неизменны, окно входит в `work_key` — новый прогон или интервал даёт новую строку |
-| `pipeline_version?`, `recipe_digest?` | у опроса Hub, скана и бэкапа версии конвейера нет |
-| `state` | `pending \| running \| retry_wait \| succeeded \| failed \| cancelled` |
-| `paused_reason?` | `switch_off:<ключ>` — работа выключенной области (SPEC §8) отпущена до включения (схема §9.2) |
-| `priority`, `attempt_no`, `next_attempt_at` | политика повторов в домене; 429 Я.Диска — backoff |
-| `lease_owner`, `lease_until`, `fence_generation`, `heartbeat_at` | аренда; истекла — работу можно взять снова; завершить результат может только держатель текущего поколения |
-| `input_sha256`, `output_sha256`, `output_ref` | отпечатки входа и выхода |
-| `progress_num`, `progress_den`, `progress_note`, `checkpoint jsonb` | «докачка 3,2 ГБ из 5,8», смещение, номер прохода |
-| `failure_kind` (`transient \| permanent`, предварительно), `error_code`, `error_text` | `transient` — повтор с паузой, `permanent` — сразу `failed` |
-| `report jsonb?` | итог прогона: отчёт `verify_blobs` (вместо `storage_findings`), итог опроса Hub и бэкапа; после успеха неизменен |
-| `stream_key?` | поток периодической работы (`hub:<account>:<dataset>`, `scan:<source>`, `backup`); у потока не больше одной незавершённой строки |
-| `created_at`, `started_at`, `finished_at` | |
+- Каждый вид — ровно одной роли (`workKindsByRole` в `values.ts`, §12.0); модель пуста только у общесистемных видов
+  (`globalWorkKinds`). `derive_*` — один проход: ffprobe или EXIF, превью, миниатюры, кадры, у фото и pHash, у видео
+  отпечаток из превью прохода (§12.0, §6.2); `video_print` — отпечаток ролика, принятого раньше отпечатков, из готового
+  превью: `worker-video` ставит их при старте с приоритетом −10, ниже всего, кроме проверки хранилища; `hub_history` —
+  проход по истории страницы Fansly (на OnlyFans прохода нет); `hub_publish` — загрузка файлов, черновик, утверждение и
+  отмена своей публикации Hub; под `COPY_JOBS=1` рядом с кодерами — то, чего ждёт КМ: `render` (копия для платформы),
+  `render_compat` (совместимая H.264), `extract_frame` (кадр в полном размере).
+- `work_key` — естественный ключ: `fetch:<revision>`, `master:<source_sha>:<recipe>`,
+  `uniq:<parent_version>:<level>:<n>`, `export:<receipt>`; повторная постановка не создаёт вторую работу. Входы опроса
+  Hub и бэкапа (`dataset`, `scope`, окно) неизменны, окно входит в `work_key` — новый прогон или интервал даёт новую
+  строку.
+- `stream_key` — поток периодической работы (`hub:<account>:<dataset>`, `scan:<source>`, `backup`); у потока не больше
+  одной незавершённой строки.
+- `paused_reason` = `switch_off:<ключ>` — работа выключенной области (§8) отпущена до включения (схема §9.2).
+- `failure_kind`: `transient` — повтор с паузой, `permanent` — сразу `failed`. 429 Я.Диска — backoff.
+- `report` — итог прогона: отчёт `verify_blobs`, итог опроса Hub и бэкапа; после успеха неизменен. `progress_*` —
+  «докачка 3,2 ГБ из 5,8».
 
-UNIQUE `(model_id, kind, work_key)` NULLS NOT DISTINCT — повторная постановка не
-создаёт вторую работу; частичный UNIQUE `(model_id, kind, stream_key)` NULLS NOT
-DISTINCT `WHERE stream_key IS NOT NULL AND state IN ('pending','running','retry_wait')`; захват —
-короткой транзакцией с `FOR UPDATE SKIP LOCKED` по видам своей роли, предикат
-`paused_reason IS NULL AND state IN ('pending','retry_wait') AND next_attempt_at <= now()` или
-`state = 'running' AND lease_until < now()`; поколение аренды проверяется на каждом
-чекпойнте, продлении и завершении, потерявший аренду останавливает свой процесс;
-успех неизменен. CHECK: строка без модели не несёт модельных целей; `model_id`
-пустым бывает только здесь, в `idempotency_keys`, `action_log`, у глобальных строк
-`policy_settings` и у общих тегов — список держит структурный тест. Частичные индексы
-`(next_attempt_at, priority) WHERE state IN ('pending','retry_wait')`,
-`(lease_until) WHERE state = 'running'`, `(draft_id)`; последняя работа забора ревизии —
-`(model_id, source_revision_id, created_at DESC) WHERE kind = 'fetch'` (`0012_inbox_reads`:
-«Приехало» читает её у каждого открытого черновика). Готовый шаг с тем же
-`input_sha256` выходит сразу. Долгий FFmpeg или HTTP не выполняется внутри
-транзакции БД. Строка работы вставляется в той же транзакции, что и доменная запись;
-отдельного уведомления нет.
+Захват — короткой транзакцией с `FOR UPDATE SKIP LOCKED` по видам своей роли, правило захвата и аренды — схема §9.2.
+Готовый шаг с тем же `input_sha256` выходит сразу. Долгий FFmpeg или HTTP не выполняется внутри транзакции БД. Строка
+работы вставляется в той же транзакции, что и доменная запись; отдельного уведомления нет.
 
-**`legacy_claims`** — разобранные сведения старых имён (§6.3). `id`, `model_id`,
-`source_object_id`, `source_revision_id?`, `parser_version`, `claim_key`,
-`raw_fragment` (`used3_04.08.26`, `[Set-002]`, `X.X.X`), `claim_kind` (`number |
-used | posted | date | role | registry_row | duration | title | tag | origin | unknown`;
-`title` — хвост имени кастома и описание в имени папки, `tag` — `optional/`, `extra/`,
-`нюды/`, BG, вендор, `origin` — улики `IMG_*`, `copy_*`, `lv_0_*`, `PMR*`, `кастом_<ник>`;
-добавлены 30.10.2026 с парсером `packages/legacy`), `payload jsonb`,
-`parse_work_id`, `resolution` (`pending | resolved | ignored`), `superseded_by_id?`
-(незакрытая заявка прежней версии правил становится `ignored` со ссылкой на преемника,
-заявки не удваиваются), `resolved_item_id?`,
-`resolved_version_id?`, `resolved_alias_id?`, `resolved_evidence_id?`,
-`resolved_order_id?`, `resolved_at/by`.
-UNIQUE `(model_id, source_object_id, parser_version, claim_key)`; CHECK при
-`resolved` ровно одна цель. `pending` — «неразобранные сведения остаются в очереди
-со ссылкой на источник»; полезное материализуется в своих таблицах (поле объекта,
-размещение с уликой `import`, связь с заказом), payload их не заменяет.
+**`legacy_claims`** — разобранные сведения старых имён (§6.3): `raw_fragment` — `used3_04.08.26`, `[Set-002]`,
+`X.X.X`. Виды: `title` — хвост имени кастома и описание в имени папки; `tag` — `optional/`, `extra/`, `нюды/`, BG,
+вендор; `origin` — улики `IMG_*`, `copy_*`, `lv_0_*`, `PMR*`, `кастом_<ник>`. Незакрытая заявка прежней версии правил
+становится `ignored` со ссылкой на преемника, заявки не удваиваются. `pending` — «неразобранные сведения остаются в
+очереди со ссылкой на источник»; полезное материализуется в своих таблицах (поле объекта, размещение с уликой
+`import`, связь с заказом), `payload` их не заменяет.
 
-**`legacy_number_claims`** — заявки старых номеров (§6.4). `id`, `model_id`, `type`,
-`claimed_number`, `source_object_id`, `claim_id` (заявка имени или строка реестра, из
-которой номер), `registry_claim_id?`, `decision` (`keep |
-renumber | typo | unclear`), `assigned_number?`, `target_item_id?`, `decided_at/by`.
-Решение по SPEC §6.4 ставит проход (`decided_by` пуст — «по правилам»); человек
-подтверждает или меняет его в «Разборе старого», и его решение переходит на заявку новой
-версии правил.
-Индекс `(model_id, type, claimed_number)`; уникальности по номеру нет — `PPV-032`
-заявлен тремя папками. Порядок: до первого принятия по типу выполняется проход по
-метаданным снимка, все заявки записываются, счётчик поднимается выше максимума;
-только потом байты. Иначе коллизия `032` получит `073` раньше папки `[PPV-073]`.
+**`legacy_number_claims`** — заявки старых номеров (§6.4). Решение ставит проход (`decided_by` пуст — «по правилам»);
+человек подтверждает или меняет его в «Разборе старого», и его решение переходит на заявку новой версии правил.
+Уникальности по номеру нет — `PPV-032` заявлен тремя папками. Порядок: до первого принятия по типу выполняется проход
+по метаданным снимка, все заявки записываются, счётчик поднимается выше максимума; только потом байты. Иначе коллизия
+`032` получит `073` раньше папки `[PPV-073]`.
 
-**`review_cases`** — спорное, чьё решение надо записать (§6.3, §4,
-`resolve_review_case` §12.0). `id`, `model_id`, `kind` (`cross_model_duplicate |
-legacy_unparsed | merge_split | unreadable_input | smm_folder | number_hole | custom_copy`;
-`custom_copy` — «Копия кастома» (SPEC §6.2, `0018_custom_copies`, 11.11.2026): байты живого
-кастома в файле диска вне раздела кастомов; `item_id` — кастом, `source_object_id` — файл
-копии, `blob_sha256` — совпавшие байты, `details` — путь и источник, `dedup_key` —
-`<кастом>:<путь>`; `dismissed` — «Понятно» владельца, повторный скан его не открывает;
-`unreadable_input` — нечитаемый архив или каталог снимка:
-неполный вход, ворота не держит, §6.3; `smm_folder` — папка SMM, которую человек или агент
-отмечает паком подрядчику или съёмкой вендора; `number_hole` — номер без источника,
-SXT-010/011 по SPEC §6.4; `merge_split` из прохода — одиночки и пары в корне раздела),
-`state` (`open | resolved | dismissed`),
-`dedup_key`, `draft_id?`, `item_id?`, `version_id?`,
-`source_object_id?`, `blob_sha256?`, `counterpart_model_id?` (виден только тому, у
-кого права на обе модели), `details jsonb`, `resolution jsonb`, `resolved_at/by`.
-UNIQUE `(model_id, kind, dedup_key)`. Сюда не кладётся вычисляемое из улик (два
-кандидата, «пропущена», «слишком рано», конфликт размещения) — только то, что нельзя
-пересчитать. Не дублируется и записанное на своём месте: спор о номере —
-`legacy_number_claims.decision`, выбор заказа — `blocked_reason` и кандидаты
-черновика (30.09.2026).
+**`review_cases`** — спорное, чьё решение надо записать (§6.3, §4, `resolve_review_case` §12.0).
+
+- `custom_copy` — «Копия кастома» (§6.2, `0018_custom_copies`): байты живого кастома в файле диска вне раздела
+  кастомов; `item_id` — кастом, `source_object_id` — файл копии, `dedup_key` — `<кастом>:<путь>`; `dismissed` —
+  «Понятно» владельца, повторный скан его не открывает.
+- `unreadable_input` — нечитаемый архив или каталог снимка: неполный вход, ворота не держит (§6.3); `smm_folder` —
+  папка SMM, которую человек или агент отмечает паком подрядчику или съёмкой вендора; `number_hole` — номер без
+  источника, SXT-010/011 (§6.4); `merge_split` из прохода — одиночки и пары в корне раздела.
+- `counterpart_model_id` виден только тому, у кого права на обе модели.
+
+Сюда не кладётся вычисляемое из улик (два кандидата, «пропущена», «слишком рано», конфликт размещения) — только то,
+что нельзя пересчитать. Не дублируется и записанное на своём месте: спор о номере — `legacy_number_claims.decision`,
+выбор заказа — `blocked_reason` и кандидаты черновика (30.09.2026).
 
 **Слияние, выделение и перенос файлов** (§6.3, SPEC §4.1) — одна команда без своих таблиц:
 членства, алиасы и tombstone — одной транзакцией с одним `request_id`; «что было до»
@@ -785,329 +476,186 @@ tombstone и алиас `merged_id`; его связи `provenance` рисуют
 
 ### 3.5. План и выдача
 
-**`ppv_releases`** — выпуск PPV (§4, §7). `id`, `model_id`, `account_id`, `item_id`,
-`release_date` (по `Europe/Moscow`; по ней считается норма недели — предварительная
-заливка в vault в воскресенье не создаёт второго выпуска), `created_at/by`,
-`cancelled_at/by`. UNIQUE `(model_id, id, account_id, item_id)`; CHECK тип объекта
-PPV (триггер).
+**`ppv_releases`** — выпуск PPV (§4, §7). По `release_date` считается норма недели: предварительная заливка в vault в
+воскресенье не создаёт второго выпуска. По строке плана на поверхность выпуска.
 
 **`posting_plan_rows`** — строка плана (§4, §7).
 
-| Колонка | Смысл |
-|---|---|
-| `id`, `model_id` | |
-| `item_id?` | пусто, пока строка ждёт монтаж |
-| `account_id`, `surface_id` | куда |
-| `slot_date`, `slot_time?`, `slot_at STORED` | плановая дата в имени скачивания — ISO (naming §6) |
-| `assignee_id?` | исполнитель; пусто — текущий `default_assignee_id` страницы, заполняется только при выборе другого человека («Передать другому») |
-| `release_id?`, `release_surface_kind?` | выпуск PPV; UNIQUE `(release_id, release_surface_kind)` частичный — по строке на поверхность |
-| `manifest_id?` | закрытый состав выбранных версий (принцип 4) |
-| `marked_manifest_id?` | какой состав был отмечен |
-| `expected_type?`, `expected_role?`, `input_manifest_id?` | строка ждёт монтаж: ожидаемый тип и состав исходников (RAW не публикуется); `expected_role = 'teaser'` — ждёт тизер своего объекта (30.10.2026) |
-| `marked_by`, `marked_at` | отметка КМ (§5) |
-| `mark_kind?` | `posted \| scheduled` — «выложено» / «в планировщике» (SPEC §5, 28.09.2026) |
-| `stated_occurred_at?` | фактическая дата, указанная КМ для сториз и рассылки (§7) |
-| `caption?`, `tier_refs text[]?`, `price_mills?`, `repost`, `album_name?` | для публикации через Hub, с 4а: подпись; аудитория Fansly — пусто: подписчики, иначе тиры; цена в тысячных долях доллара, как у Hub (с ценой — `paid_post`); флаг повтора (`boolean NOT NULL DEFAULT false`); имя альбома vault |
-| `hub_publication_id?`, `hub_kind?`, `hub_status?`, `hub_status_reason?`, `hub_status_at?`, `hub_updated_at?` | с 5б (`0009_publications`): публикация Hub, её вид по поверхности (SPEC §7), статус и причина как отдаёт Hub (опрос раз в 10 мин; списка статусов в CHECK нет — он растёт у Hub), время смены статуса и `updatedAt` Hub — более старая строка ленты ничего не меняет |
-| `hub_version?`, `hub_checks?`, `hub_files`, `hub_content_hash?` | черновик: версия содержимого (её утверждает «Отправить»), проверки Hub `{blocked, findings, edited?}` (`edited` — версия черновика в Hub сдвинулась после «Подготовить» не руками ContentOps: агент такой черновик не отправляет, SPEC §7), файлы черновика (`jsonb`: версия, имя по naming §5–6, SHA-256 и размер, `file_id` загрузки или `vault_media_ref` того же файла из vault страницы, когда загружен) — повторное «Подготовить» не грузит то, что уже здесь; отпечаток черновика — тот же черновик дважды не создаётся |
-| `hub_prepared_at/by?`, `hub_prepared_version?`, `hub_sent_at/by?` | кто подготовил и с какой версии строки (правка строки после этого — «подготовьте заново»); кто отправил — человек или агент по утверждённой неделе (SPEC §7, §11.1) |
-| `approved_at?`, `approved_by?`, `approved_version?` | с `0019_week_approval` (11.11.2026): «Утвердить неделю» — когда, кто (владелец, человек) и какую версию строки он видел; строка утверждена, пока `approved_version = row_version`, утверждение версию не меняет; как только публикация строки перестала быть черновиком, отметка стирается — утверждение на одну отправку (SPEC §7) |
-| `platform_post_ref?`, `vault_album_ref?` | пост или альбом vault на площадке, которыми стала публикация, — к посту Hub без сопоставления (схема §9.6) |
-| `cancelled_at/by`, `cancel_reason` | |
-| `note`, `row_version`, `created_at/by` | |
+- `item_id` пуст, пока строка ждёт монтаж: `expected_type` и `input_manifest_id` — ожидаемый тип и состав исходников
+  (RAW не публикуется); `expected_role = 'teaser'` — ждёт тизер своего объекта (30.10.2026).
+- `assignee_id` пуст — текущий `default_assignee_id` страницы, заполняется только при выборе другого человека
+  («Передать другому»).
+- `manifest_id` — закрытый состав выбранных версий (принцип 4), `marked_manifest_id` — какой состав был отмечен.
+- Отметка КМ (§5): `mark_kind` — «выложено» или «в планировщике»; `stated_occurred_at` — фактическая дата, указанная
+  КМ для сториз и рассылки (§7).
+- Для публикации через Hub: `tier_refs` — аудитория Fansly, пусто — подписчики, иначе тиры; `price_mills` — цена в
+  тысячных долях доллара, как у Hub (с ценой — `paid_post`); `repost` — флаг повтора; `album_name` — альбом vault.
+- Публикация Hub (`0009_publications`): `hub_status` и причина — как отдаёт Hub (опрос раз в 10 мин; списка статусов в
+  CHECK нет — он растёт у Hub); `hub_updated_at` — `updatedAt` Hub, более старая строка ленты ничего не меняет.
+- Черновик Hub: `hub_version` — версия содержимого, её утверждает «Отправить»; `hub_checks` — проверки Hub `{blocked,
+  findings, edited?}` (`edited` — версия черновика в Hub сдвинулась после «Подготовить» не руками ContentOps: агент
+  такой черновик не отправляет, §7); `hub_files` — файлы черновика (версия, имя по naming §5–6, SHA-256 и размер,
+  `file_id` загрузки или `vault_media_ref` того же файла из vault страницы): повторное «Подготовить» не грузит то, что
+  уже здесь; `hub_content_hash` — отпечаток, тот же черновик дважды не создаётся.
+- `hub_prepared_version` — с какой версии строки подготовлено: правка после этого — «подготовьте заново». Отправил —
+  человек или агент по утверждённой неделе (§7, §11.1).
+- «Утвердить неделю» (`0019_week_approval`): `approved_version` — какую версию строки видел владелец; строка
+  утверждена, пока `approved_version = row_version`, утверждение версию не меняет. Как только публикация строки
+  перестала быть черновиком, отметка стирается — утверждение на одну отправку (§7).
+- `platform_post_ref`, `vault_album_ref` — пост или альбом vault, которыми стала публикация: к посту Hub без
+  сопоставления (схема §9.6). `is_publication_post` и `is_publication_album`: сопоставление пропускает посты и альбомы,
+  пришедшие по публикации Hub (§7).
 
-CHECK `marked_at IS NULL OR cancelled_at IS NULL`; CHECK `release_id IS NULL OR
-item_id IS NOT NULL`; частичный UNIQUE `(hub_publication_id)`; CHECK: без публикации нет ни
-вида, ни статуса, ни черновика; у публикации — вид, статус, версия и автор подготовки; пост
-или альбом — одно из двух, альбом только у `vault_album`; CHECK: утверждение — время,
-человек и версия вместе или ничего; FK на состав только закрытый. Индексы `(model_id, account_id, platform_post_ref)` и `(…, vault_album_ref)` и
-функции `is_publication_post`, `is_publication_album` — сопоставление пропускает посты и
-альбомы, пришедшие по публикации Hub (SPEC §7). Уникальности по слоту нет: два
-поста в один слот представимы и показываются как конфликт. Индексы:
-`(model_id, assignee_id, slot_date)` — задачи на день; `(model_id, account_id,
-slot_at)` — норма и дыры; `(model_id, item_id, slot_at DESC)` — «слишком рано»;
-частичный `(model_id, slot_at) WHERE marked_at IS NULL AND cancelled_at IS NULL` —
-«пропущена» вычисляется.
-Правило версий: замена состава — новый `manifest_id`; если после отметки состав
-заменили, `marked_manifest_id <> manifest_id`, и экран показывает «отметка относится
-к прежнему составу». Появление новой версии файла ничего в строке не меняет, рядом
-показывается «есть новая версия».
-Возврат монтажа: загрузка КМ привязана к строке (`web_uploads.plan_row_id`); приёмка
-создаёт новый FYP с происхождением от версий из `input_manifest_id`, затем ставит
-его в `item_id` и `manifest_id` этой же строки с проверкой `row_version`. Если строку
-уже изменили или отменили, FYP остаётся в каталоге, подстановка — явное действие.
+Уникальности по слоту нет: два поста в один слот представимы и показываются как конфликт. «Пропущена» и «слишком рано»
+вычисляются, не хранятся. Правило версий: замена состава — новый `manifest_id`; если после отметки состав заменили,
+`marked_manifest_id <> manifest_id`, и экран показывает «отметка относится к прежнему составу». Появление новой версии
+файла ничего в строке не меняет, рядом показывается «есть новая версия». Возврат монтажа: загрузка КМ привязана к
+строке (`web_uploads.plan_row_id`); приёмка создаёт новый FYP с происхождением от версий из `input_manifest_id`, затем
+ставит его в `item_id` и `manifest_id` этой же строки с проверкой `row_version`. Если строку уже изменили или
+отменили, FYP остаётся в каталоге, подстановка — явное действие.
 
-**`download_receipts`** — квитанция выдачи (§7, §9.3, naming §6). `id`, `model_id`,
-`principal_id`, `kind` (`master | platform | edit | promo`),
-`manifest_id` (закрытый состав; одиночное скачивание с карточки — состав из одной версии,
-схема §9.2), `entry_count`, `corrects_id?` (исправление, у прежней один преемник),
-`plan_row_id?`, `account_code_snapshot?`, `slot_date_snapshot?`,
-`meta_stripped`, `zip_key?` (ZIP в папке выдач, ниже), `issued_at`, `delivery_id?`; состояния нет: квитанция
-вставляется целиком и не меняется (схема §9.2). Индекс `(model_id, issued_at DESC)`.
-Квитанция держит исходную строку плана и суффикс имени: перенос слота потом не
-переименовывает прошлую выдачу. Заголовки HTTP не доказывают, что файл докачан.
+**`download_receipts`** — квитанция выдачи (§7, §9.3, naming §6): вставляется целиком и не меняется (схема §9.2),
+исправление — новая квитанция со ссылкой `corrects_id`. Квитанция держит исходную строку плана и суффикс имени:
+перенос слота потом не переименовывает прошлую выдачу. Заголовки HTTP не доказывают, что файл докачан.
 
-**`download_receipt_entries`** — что именно уходило. `id`, `model_id`, `receipt_id`,
-`position`, `asset_version_id`, `rendition_artifact_id?` (ровно одно из: артефакт
-производной, `issued_master = true` для мастера без изменений, `export_key?` — файл в
-папке выдач), `file_name`,
-`file_name_norm STORED`, `output_sha256`, `byte_size`, `duration_ms`, `width`,
-`height`. UNIQUE `(model_id, receipt_id, position)`; FK `(rendition_artifact_id,
-output_sha256)` → `rendition_artifacts (id, output_sha256)`. Индексы
-`(model_id, file_name_norm)`, `(model_id, asset_version_id, receipt_id)`.
-Папка выдач `/srv/tmp/exports/<receipt_id>/` (30.10.2026): очищенный мастер или исходник,
-совместимая копия H.264, ZIP; отдача через `X-Accel-Redirect`, удаление через сутки;
-хэш и размер остаются в квитанции.
-Это основание «точной» улики §7: Hub сравнивается с параметрами выданной копии
-(очистка метаданных меняет байты даже у «скачать мастер»), а не всегда с мастером.
+**`download_receipt_entries`** — что именно уходило: артефакт производной, мастер без изменений (`issued_master`) или
+файл в папке выдач (`export_key`). Папка выдач `/srv/tmp/exports/<receipt_id>/` (30.10.2026): очищенный мастер или
+исходник, совместимая копия H.264, ZIP; отдача через `X-Accel-Redirect`, удаление через сутки; хэш и размер остаются в
+квитанции. Это основание «точной» улики §7: Hub сравнивается с параметрами выданной копии (очистка метаданных меняет
+байты даже у «скачать мастер»), а не всегда с мастером.
 
 ### 3.6. Размещения и Hub
 
-**`placements`** — использование на аккаунте и поверхности (§4, §7). `id`,
-`model_id`, `account_id`, `surface_id`,
-`occurrence_kind` (`post | vault_member | manual`), `external_post_ref?`,
-`external_album_ref?`, `external_media_ref?`, `manual_key?`, `item_id?` (у
-найденной публикации появляется позже), `plan_row_id?`, `planned_at?`,
-`occurred_at?`, `occurred_source?` (`hub | km | import`), `caption?` (подпись с
-платформы), `views?`, `likes?`, `stats_at?` (только Fansly: сумма по файлам размещения
-из Hub — `creator_stats_media_daily`, `creator_stats_media_likes`, с 22.10.2026; раньше —
-только просмотры суточного топа), `out_of_catalog`, `origin` (`plan |
-hub | manual | import`), `row_version`, `created_at/by`.
-Частичные UNIQUE `(model_id, surface_id, external_post_ref)` и
-`(model_id, surface_id, external_album_ref, external_media_ref)` — повторный опрос
-и привязка к плану не создают второе размещение, а пост, найденный после отметки КМ,
-ручного подтверждения или заявки, дописывает внешние ID в прежнее (§7); CHECK
-`NOT out_of_catalog OR item_id IS NULL`; CHECK `planned_at IS NOT NULL OR occurred_at IS NOT NULL`.
-Единица: для стены и FYP — пост (один пост на стене и в ленте — два размещения с
-общим `external_post_ref`); для vault — файл в альбоме с названием (повторное
-добавление того же файла даёт у Fansly новую запись, размещение то же; системные All,
-Posts, Messages без названия размещений не дают, SPEC §7; одна строка плана может
-закрываться несколькими файлами); сториз и рассылка — ручная отметка. Пустое
-размещение «под план» не создаётся: пока нет наблюдения или отметки, есть только
-строка плана. Индексы: `(model_id, item_id, occurred_at DESC)`, `(model_id,
-account_id, surface_id, occurred_at DESC)`, частичный по `item_id IS NULL AND NOT
-out_of_catalog` — очередь «пост без плана — привяжите».
+**`placements`** — использование на аккаунте и поверхности (§4, §7). Повторный опрос и привязка к плану не создают
+второе размещение, а пост, найденный после отметки КМ, ручного подтверждения или заявки, дописывает внешние ID в
+прежнее (§7). `views`, `likes` — только Fansly: сумма по файлам размещения из Hub (`creator_stats_media_daily`,
+`creator_stats_media_likes`, с 22.10.2026; раньше — только просмотры суточного топа). Время события может быть
+неизвестно (`event_precision`, схема §9.2). Единица: для стены и FYP — пост (один пост на стене и в ленте — два
+размещения с общим `external_post_ref`); для vault — файл в альбоме с названием (повторное добавление того же файла
+даёт у Fansly новую запись, размещение то же; системные All, Posts, Messages без названия размещений не дают, SPEC §7;
+одна строка плана может закрываться несколькими файлами); сториз и рассылка — ручная отметка. Пустое размещение «под
+план» не создаётся: пока нет наблюдения или отметки, есть только строка плана. Размещение без объекта и не «вне
+каталога» — очередь «пост без плана — привяжите».
 
-**`placement_assets`** — состав размещения по версиям (§4 «пост из нескольких
-кадров»). `model_id`, `placement_id`, `asset_version_id`, `position`,
-`match_strength` (`none | candidate | exact`), `matched_media_ref?`,
-`receipt_entry_id?` (какой выданный файл совпал), `bound_at/by`.
-PK `(model_id, placement_id, asset_version_id)`; UNIQUE `(model_id, placement_id,
-position)`. Совпадение одного файла из двенадцати — частичный результат: уровень
-размещения считается по всем строкам, а не по одной.
+**`placement_assets`** — состав размещения по версиям (§4 «пост из нескольких кадров»); `receipt_entry_id` — какой
+выданный файл совпал. Совпадение одного файла из двенадцати — частичный результат: уровень размещения считается по
+всем строкам, а не по одной.
 
-**`placement_evidence`** — улики, только вставка (§4, §5, §7). `id`, `model_id`,
-`placement_id`, `source` (`hub | manual | import`), `kind` (`observed |
-manual_confirm | reused_pair | manual_reject | legacy_claim | outside_catalog | retract`;
-`reused_pair` — новое наблюдение подтверждённой пары «версия — media ID», источник
-`manual`, §7),
-`strength` (`claim | candidate | exact`), `hub_observation_id?`, `external_ref?`,
-`matched_version_id?`, `legacy_claim_id?`, `payload jsonb`, `event_at?`,
-`recorded_at`, `recorded_by?`, `corrects_id?`, `dedup_key`.
-UNIQUE `(model_id, placement_id, source, dedup_key)` — то же наблюдение второй раз
-строки не даёт, изменённое (другая подпись) — даёт; кандидат строки плана — один на строку,
-состав и публикацию (ключ по посту или файлу vault, не по наблюдению, SPEC §7): новая
-строка — только при изменённом суждении, читается самая новая, ответ на любую — ответ на все; UNIQUE `(corrects_id)` — у
-исправления один преемник; CHECK `source = 'import' → strength = 'claim'`,
-`source = 'manual' → strength = 'exact'`, `source = 'hub' → hub_observation_id
-IS NOT NULL`. Уникальности по `external_ref` внутри размещения нет: два кандидата
-обязаны ужиться (§7 «флаг, не догадка»). Роль приложения: `INSERT, SELECT`.
+**`placement_evidence`** — улики, только вставка (§4, §5, §7). `reused_pair` — новое наблюдение подтверждённой пары
+«версия — media ID», источник `manual` (§7). То же наблюдение второй раз строки не даёт (`dedup_key`), изменённое
+(другая подпись) — даёт; кандидат строки плана — один на строку, состав и публикацию (ключ по посту или файлу vault,
+не по наблюдению, §7): новая строка — только при изменённом суждении, читается самая новая, ответ на любую — ответ на
+все. У исправления один преемник. Уникальности по `external_ref` внутри размещения нет: два кандидата обязаны ужиться
+(§7 «флаг, не догадка»). Какой источник что может утверждать — схема §9.2.
 
-**`hub_sync_state`** — граница опроса (§8.1), строка на страницу и поток опроса
-(`posts` — посты с вложениями, `capture_coverage` и `sync_streams`; `raw_media`;
-`vault_media`; `creator_stats` — просмотры и лайки Fansly; с 5б `publications` — статусы своих
-публикаций раз в 10 мин: `watermark_at` — наибольший `updatedAt` ленты, следующее чтение — от
-него минус 3 ч; `last_success_at` — «Hub · статусы на 18:32»). PK `(model_id, account_id,
-dataset, scope)`, `scope` = `page`; `id` — субъект журнала; `watermark_at` (прошлый успех
-минус 3 ч, SPEC §8.1), `last_success_at` (начало прошлого успешного опроса ContentOps —
-база следующего чтения), `last_daily_at` (прошлый суточный или полный опрос),
-`next_full_at` (месяц после прошлой полной перечитки), `rebuilt_at?` (Hub отверг курсор
-как выданный до rebuild — полная перечитка до следующей полной), `hub_succeeded_at?`
-(последний успех потока самого Hub, `sync_streams.succeededAt` потока `posts`; у Fansly
-строк `sync_streams` нет — Hub отдаёт агенту только потоки OnlyFans, поэтому берётся
-последнее `lastObservedAt` постов страницы; в строке — «Hub · посты на 18:32», у vault —
-последний полный обход альбома; с 5б — и у статусов публикаций; 30.10.2026),
-`consecutive_failures` (из `sync_streams`), `available`, `unavailable_reason`,
-`last_error`, `last_work_id`, `blockers?` (`conclusion.blockers` прошлого чтения); колонки
-покрытия — схема §9.1, §9.6. Полная перечитка — при первом опросе, через месяц, после
-неудачной работы потока, после rebuild и после разрыва длиннее суток. Граница
-продвигается только после сохранения всех страниц окна — в транзакции завершения работы.
-Точечного опроса альбома нет (решение владельца 30.09.2026). Опросы одного потока
-сериализуются арендой в `work_operations`; у работ Hub свой слот исполнителя — медленный
-или недоступный Hub не держит забор и выдачу.
+**`hub_sync_state`** — граница опроса (§8.1), строка на страницу и поток опроса (`posts` — посты с вложениями,
+`capture_coverage` и `sync_streams`; `raw_media`; `vault_media`; `creator_stats` — просмотры и лайки Fansly;
+`publications` — статусы своих публикаций раз в 10 мин: `watermark_at` — наибольший `updatedAt` ленты, следующее чтение
+— от него минус 3 ч).
 
-**`hub_observations`** — журнал наблюдений (§5, §8.1). `id`, `model_id`,
-`account_id`, `dataset` (`posts`, `post_attachments`, `raw_media`, `vault_media`,
-`creator_stats_media_daily`, `creator_stats_media_likes`), `external_key` (стабильный ключ
-строки Hub), `sequence_no`, `row_updated_at?`, `semantic_hash` (SHA-256 закреплённых полей
-набора, SPEC §8.1, кроме служебных времён Hub — `firstObservedAt`, `lastObservedAt`,
-`rowUpdatedAt`, `capturedAt` — и сведений об обходе альбома, они в `hub_vault_albums`),
-`payload jsonb` (строка как её отдал Hub), `observed_at`, `run_id`, `run_attempt`,
-`previous_id?`. UNIQUE `(model_id, account_id, dataset, external_key, sequence_no)`.
-Уникальности по хэшу нет: A→B→A — три строки, повтор A — только `last_seen_at`
-у типизированной строки. Улики ссылаются на наблюдение, а не на изменяемую
-текущую строку. Показатели Fansly по файлу и дню типизированной строки не имеют: текущее
-значение — последнее наблюдение ключа; к размещению они приходят через
+- `watermark_at` — прошлый успех минус 3 ч (§8.1); `last_success_at` — начало прошлого успешного опроса ContentOps, база
+  следующего чтения; `last_daily_at` — прошлый суточный или полный опрос; `next_full_at` — месяц после прошлой полной
+  перечитки; `rebuilt_at` — Hub отверг курсор как выданный до rebuild.
+- `hub_succeeded_at` — последний успех потока самого Hub (`sync_streams.succeededAt` потока `posts`). У Fansly строк
+  `sync_streams` нет — Hub отдаёт агенту только потоки OnlyFans, поэтому берётся последнее `lastObservedAt` постов
+  страницы; у vault — последний полный обход альбома (30.10.2026).
+- Полная перечитка — при первом опросе, через месяц, после неудачной работы потока, после rebuild и после разрыва
+  длиннее суток. Граница продвигается только после сохранения всех страниц окна — в транзакции завершения работы.
+- Точечного опроса альбома нет (решение владельца 30.09.2026). Опросы одного потока сериализуются арендой в
+  `work_operations`; у работ Hub свой слот исполнителя — медленный или недоступный Hub не держит забор и выдачу.
+- Колонки покрытия — схема §9.1, §9.6.
+
+**`hub_observations`** — журнал наблюдений (§5, §8.1): `payload` — строка как её отдал Hub, `external_key` — её
+стабильный ключ. `semantic_hash` — SHA-256 закреплённых полей набора (§8.1), кроме служебных времён Hub
+(`firstObservedAt`, `lastObservedAt`, `rowUpdatedAt`, `capturedAt`) и сведений об обходе альбома, они в
+`hub_vault_albums`. Уникальности по хэшу нет: A→B→A — три строки, повтор A — только `last_seen_at` у типизированной
+строки. Улики ссылаются на наблюдение, а не на изменяемую текущую строку. Показатели Fansly по файлу и дню
+типизированной строки не имеют: текущее значение — последнее наблюдение ключа; к размещению они приходят через
 `hub_post_attachments.media_offer_ref`.
 
-**`hub_posts`** — текущая строка поста: `id`, `model_id`, `account_id`, `post_ref`,
-`current_observation_id`, `published_at`, `caption`, `attachment_count`, `fyp_flags`
-(`fypFlags` Hub как есть: 4 — не в ленте, SPEC §7), `wall_refs jsonb`, `first_observed_at`,
-`last_observed_at`, `row_updated_at` (времена Hub), `last_seen_at`. UNIQUE `(model_id,
-account_id, post_ref)`; индексы `(account_id, published_at DESC)`, `(account_id,
-attachment_count, published_at)`. Связь с размещениями — по
-`placements.external_post_ref` (схема §9.2). Пустой `wall_refs` не читается как «не на
-стене»: поверхность размещения ставится только по доказанному признаку, иначе пост
-остаётся в очереди разбора.
+**`hub_posts`** — текущая строка поста. `fyp_flags` — `fypFlags` Hub как есть: 4 — не в ленте (§7). Связь с
+размещениями — по `placements.external_post_ref` (схема §9.2). Пустой `wall_refs` не читается как «не на стене»:
+поверхность размещения ставится только по доказанному признаку, иначе пост остаётся в очереди разбора.
 
-**`hub_post_attachments`**: `id`, `model_id`, `post_id`, `hub_key` (ключ строки Hub),
-`current_observation_id`, `attachment_index`, `member_index`, `position`, `role`,
-`content_type`, `content_ref` (offer или пачка поста), `bundle_ref`, `media_offer_ref`,
-`preview_ref`, `media_ref`, `link_state` (семь значений Hub), `filename`, `mime`,
-`duration_ms`, `orig_width`, `orig_height`, колонки совпадения и `last_seen_at`. Ключ и
-колонки совпадения — схема §9.6. Набор затронутого поста заменяется целиком, в том числе
-пустым; строка с тем же ключом и местом сохраняет совпадение, пока не изменилась.
+**`hub_post_attachments`** — вложения и участники пачек; ключ и колонки совпадения — схема §9.6. Набор затронутого
+поста заменяется целиком, в том числе пустым; строка с тем же ключом и местом сохраняет совпадение, пока не изменилась.
 
-**`hub_raw_media`** — файл платформы: `id`, `model_id`, `account_id`, `media_ref`,
-`current_observation_id`, `filename`, `filename_norm STORED` (имя без расширения в нижнем
-регистре), `mime`, `media_type`, `duration_ms`, `orig_width`, `orig_height`, `out_width`,
-`out_height`, `fps_milli`, `created_at_platform`, `origin`, `first_observed_at`,
-`row_updated_at`, `last_seen_at`. UNIQUE `(model_id, account_id, media_ref)`; индексы
-`(model_id, filename_norm)` — имя скачивания ContentOps как точная улика; `(account_id,
-duration_ms, orig_width, orig_height)` — кандидат по длительности и размерам.
+**`hub_raw_media`** — файл платформы. `filename_norm` (имя без расширения в нижнем регистре) — имя скачивания
+ContentOps как точная улика; длительность и размеры — кандидат.
 
-**`hub_vault_albums`**: `id`, `model_id`, `account_id`, `album_ref`, `title`,
-`last_full_walk_at`, `full_walk_ref`, `member_count` (число членов по полному обходу),
-`last_seen_at`. Только vault создателя: пользовательский vault (лайки и покупки, чужие
-файлы) не читается. Своих строк у альбома в Hub нет — сведения приходят со строками
-`vault_media`; «ни разу не обойдён» — пустой `last_full_walk_at`. UNIQUE `(model_id,
-account_id, album_ref)`; индекс по `lower(title)` — альбом `PPV-073 Йога, анал, гольфы`
-ведёт к объекту (naming §7).
+**`hub_vault_albums`** — только vault создателя: пользовательский vault (лайки и покупки, чужие файлы) не читается.
+Своих строк у альбома в Hub нет — сведения приходят со строками `vault_media`; «ни разу не обойдён» — пустой
+`last_full_walk_at`. Альбом `PPV-073 Йога, анал, гольфы` ведёт к объекту по названию (naming §7).
 
-**`hub_vault_media`**: `id`, `model_id`, `account_id`, `album_id`, `member_ref`,
-`current_observation_id`, `media_ref?`, `media_offer_ref?`, `custom_filename`, `filename`,
-`mime`, `media_type`, `duration_ms`, `orig_width`, `orig_height`, `created_at_platform`,
-`membership_at` (время события строки Hub — первое появление в альбоме),
-`missing_since?`, `first_observed_at`, `last_observed_at`, `row_updated_at`,
-`last_seen_at`. UNIQUE `(model_id, account_id, album_id, member_ref)`; `missing_since`
-только после доказанного полного обхода; «был когда-то» и «есть сейчас» — разные факты.
-В vault считается то, что лежит сейчас: файл с `missing_since` размещение не держит,
-объект возвращается в «Ещё не залито» (30.10.2026).
+**`hub_vault_media`** — файл в альбоме. `membership_at` — время события строки Hub, первое появление в альбоме;
+`missing_since` ставится только после доказанного полного обхода; «был когда-то» и «есть сейчас» — разные факты. В
+vault считается то, что лежит сейчас: файл с `missing_since` размещение не держит, объект возвращается в «Ещё не
+залито» (30.10.2026).
 
 ### 3.7. Заказы кастомов
 
-С 12.11.2026 (миграция `0022_hub_orders`, пакет N) дом заказа — Hub; таблицы ниже —
-история. Заказы Hub: **`hub_order_reads`** (последнее чтение открытых заказов Hub по модели:
-`orders jsonb` как ответил Hub, `read_at`, `unassigned`, `tried_at`, `error`),
-**`hub_order_deliveries`** (файл заказа Hub: `order_code` `K-<n>`, часть, `complete`, CUS и
-закрытый состав версий, `message_ref?`, `delivered_at`; только вставка, отвязка — новой
-строкой `retracts_id`), **`hub_order_reports`** (очередь отправки в Hub: тело запроса,
-`pending | sent | refused`, попытки, ошибка, ответ Hub), **`hub_matters`** (дела ContentOps в
-Hub по ключу причины, открыто или закрыто). Работа `hub_orders` роли `worker` их пишет.
+С 12.11.2026 (миграция `0022_hub_orders`, пакет N) дом заказа — Hub; `custom_orders*` ниже — история. Заказы Hub, их
+пишет работа `hub_orders` роли `worker`:
 
-**`custom_orders`** (§8.2). `id`, `model_id`, `account_id?`, `tg_chat`, `tg_topic?`,
-`tg_message_id`, `card_author`, `card_at`, `buyer_name?` (в файлы и публикации
-не подставляется), `brief`, `ordered_duration_raw?` («8-10
-минут», «10 минут - 20 фото»; у части карточек длительности нет), `duration_min_s?`, `duration_max_s?`,
-`photo_count?`, `due_at?`, `status` (`open | delivered | closed | cancelled`), `name_in_media`
-(`yes | no | unknown`; у кастома видно то же значение), `closed_at/by`,
-`cancelled_at/by`, `cancel_reason?`, `row_version`, `created_at/by`, `updated_at`.
-UNIQUE NULLS NOT DISTINCT `(model_id, tg_chat, tg_topic, tg_message_id)`;
-CHECK `(status = 'closed') = (closed_at IS NOT NULL)`; CHECK `(status = 'cancelled') =
-(cancelled_at IS NOT NULL AND cancel_reason IS NOT NULL)`. Индексы `(model_id, status,
-due_at)`, `(model_id, lower(buyer_name))`, GIN `pg_trgm (brief)`.
-Закрыть можно только при сдаче и без открытых правок — проверяет триггер на строке заказа
-(схема §9.2 «Миграция 0004»); `closed` по-прежнему значит «сдан». `cancelled` — «снят» (возврат, отказ фана, ошибочная
-карточка): причина обязательна, снять может человек или агент (автор — в журнале),
-просрочки у снятого нет (30.10.2026).
+- **`hub_order_reads`** — последнее чтение открытых заказов Hub по модели, как ответил Hub: когда Hub не отвечает, экран
+  показывает его вместе со временем;
+- **`hub_order_deliveries`** — файл заказа Hub (`K-<n>`): CUS и закрытый состав версий его части; только вставка, отвязка
+  — новой строкой `retracts_id`;
+- **`hub_order_reports`** — очередь отправки в Hub: тело запроса, попытки, ответ; здесь ничего не говорит «сдано» раньше
+  Hub;
+- **`hub_matters`** — дела ContentOps в Hub по ключу причины: открыто, пока причина не ушла здесь.
 
-**`custom_order_messages`** — значимые сообщения и перепосты (§8.2). `id`,
-`model_id`, `order_id`, `tg_ref`, `kind` (`card | repost | delivery | revision |
-confirmation | note`), `message_at`, `author`, `excerpt`, `recorded_at/by`.
-UNIQUE `(model_id, order_id, tg_ref, kind)`. Перепост карточки — строка `repost`
-после доказанного соответствия, а не второй заказ. Полной копии переписки нет.
+**`shooting_tasks`** — «Съёмка › ТЗ» (`0024_shooting_tasks`): задание модели, которое не заказ фана (сет, партия FYP), со
+сроком и сдачей.
 
-**`custom_order_deliveries`** — сдача (§8.2). `id`, `model_id`, `order_id`,
-`item_id` (CUS), `manifest_id` (закрытый состав версий), `draft_id?`,
-`delivered_at` (у сдачи из Telegram — время сообщения, а не веб-загрузки), `basis jsonb`
-(какие признаки сработали), `evidence_refs jsonb`
-(`tg:…`, путь, `resource_id`), `linked_at/by`, `confirmed_by?`, `retracts_id?`,
-`retract_reason?`. UNIQUE `(model_id, order_id, manifest_id)`; индекс
-`(model_id, item_id)`. Один заказ — несколько сдач; ошибочная привязка отзывается
-новой записью, не правкой (схема §9.2); строка сдачи не меняется.
+**`custom_orders`** (§8.2) — заказ из карточки Telegram. `buyer_name` в файлы и публикации не подставляется;
+`ordered_duration_raw` — как написано («8-10 минут», «10 минут - 20 фото»), у части карточек длительности нет. Закрыть
+можно только при сдаче и без открытых правок — проверяет триггер на строке заказа (схема §9.2 «Миграция 0004»);
+`closed` по-прежнему значит «сдан». `cancelled` — «снят» (возврат, отказ фана, ошибочная карточка): причина
+обязательна, снять может человек или агент (автор — в журнале), просрочки у снятого нет (30.10.2026).
 
-**`custom_order_revisions`** — правка (§5, §8.2). `id`, `model_id`, `order_id`,
-`requirement`, `request_tg_ref`, `request_ordinal` (одно сообщение может нести
-несколько требований), `requested_at`, `done`, `done_basis?`, `fixed_delivery_id?`,
-`done_at/by`, `reopened_at?`. UNIQUE `(model_id, order_id, request_tg_ref,
-request_ordinal)`; CHECK `done = (done_at IS NOT NULL)`; CHECK `NOT done OR
-done_basis IS NOT NULL` — привязка новой версии сама по себе правку не закрывает.
-«Сдано, требуется правка» — запрос: есть сдача и есть `done = false`.
+**`custom_order_messages`** — значимые сообщения и перепосты (§8.2). Перепост карточки — строка `repost` после
+доказанного соответствия, а не второй заказ. Полной копии переписки нет.
+
+**`custom_order_deliveries`** — сдача (§8.2). `delivered_at` у сдачи из Telegram — время сообщения, а не веб-загрузки;
+`basis` — какие признаки сработали. Один заказ — несколько сдач; ошибочная привязка отзывается новой записью, не
+правкой (схема §9.2); строка сдачи не меняется.
+
+**`custom_order_revisions`** — правка (§5, §8.2). Одно сообщение может нести несколько требований
+(`request_ordinal`). Привязка новой версии сама по себе правку не закрывает — нужен `done_basis`. «Сдано, требуется
+правка» — запрос: есть сдача и есть `done = false`.
 
 ### 3.8. Промо
 
-**`contractors`** — получатель без входа (§7.1). `id`, `model_id`, `name`, `contact`,
-`channel_id?`, `format` (`upload | master | compat` — «для заливки»: копия для платформы и
-отобранные кадры, «мастер», «совместимая для монтажа» H.264), `archived_at`, `row_version`
-(формат меняется с `If-Match`). UNIQUE `(model_id, name)`. Версий профиля и отдельной
-промо-копии нет (30.10.2026).
+**`contractors`** — получатель без входа (§7.1). `format`: `upload` — «для заливки», копия для платформы и отобранные
+кадры; `master`; `compat` — «совместимая для монтажа» H.264. Версий профиля и отдельной промо-копии нет (30.10.2026).
 
-**`promo_deliveries`** — передача (§4, §7.1). `id`, `model_id`, `package_item_id`,
-`channel_id`, `contractor_id`, `format?` (снимок формата подрядчика на момент подготовки),
-`manifest_id` (закрытый состав версий
-на момент подготовки), `receipt_id?` (готовая выгрузка: ZIP, `manifest.csv`, сводка —
-имена и размеры в `download_receipt_entries`), `state` (`preparing | prepared |
-sent`), `prepared_at/by`, `sent_at/by`, `recipient_note`, `summary jsonb`,
-`origin` (`product | import`), `corrects_id?`, `row_version`.
-Прошлый пак из `9. SMM` (SPEC §6.3) — `origin = 'import'`, `state = 'sent'` без
-`prepared_at/by`, `sent_at/by` и формата; состав — по папке, дата папки — в `summary`;
-то и другое — утверждение, не подтверждённая отправка.
-CHECK `CASE origin WHEN 'import' THEN state = 'sent' AND sent_at IS NULL AND sent_by IS
-NULL ELSE format IS NOT NULL AND (state = 'sent') = (sent_at IS NOT NULL AND
-sent_by IS NOT NULL) END`;
-UNIQUE `(corrects_id)`. Изменение выбора до «Передано» — новая подготовка (новый
-состав и квитанция); после — новая передача. Повтор отметки идемпотентен
-(`UPDATE … WHERE state = 'prepared'`). Передача не создаёт `placements` (§7).
-Снимок «Передано» — запечатанные состав (`manifest_id`: порядок, ассеты, версии и через них
-SHA-256 мастеров) и квитанция (`receipt_id`: имена, размеры и хэши выданных файлов) плюс
-`format`; квитанция ссылается на тот же состав, отдельной копии при отметке нет
-(подробнее — схема §9.2 «Миграция 0007»).
+**`promo_deliveries`** — передача (§4, §7.1); `format` — снимок формата подрядчика на момент подготовки.
+
+- Прошлый пак из `9. SMM` (§6.3) — `origin = 'import'`, `state = 'sent'` без подготовки, автора, даты и формата; состав
+  — по папке, дата папки — в `summary`; то и другое — утверждение, не подтверждённая отправка.
+- Изменение выбора до «Передано» — новая подготовка (новый состав и квитанция); после — новая передача. Повтор отметки
+  идемпотентен. Передача не создаёт `placements` (§7).
+- Снимок «Передано» — запечатанные состав (`manifest_id`: порядок, ассеты, версии и через них SHA-256 мастеров) и
+  квитанция (`receipt_id`: имена, размеры и хэши выданных файлов) плюс `format`; квитанция ссылается на тот же состав,
+  отдельной копии при отметке нет (схема §9.2 «Миграция 0007»).
 
 ### 3.9. Служебные
 
-**`idempotency_keys`** — повторяемые команды агентов и людей (SPEC §11.2).
-`id`, `model_id?`, `principal_id`, `operation`, `key`, `request_digest` (SHA-256), `state`
-(`committed | no_replay` — ответ с секретом не сохранён, повтор отвечает 409; предварительно),
-`response jsonb` (секреты — токен, временный пароль, `Set-Cookie` — не пишутся: CHECK
-`jsonb_has_secret()` отклоняет документ с такими ключами на любой глубине, он же стоит на
-`action_log.before/after`), `created_at`, `committed_at`. UNIQUE `(principal_id, operation,
-key)`; тот же ключ с другим запросом — конфликт. Доменная запись, ответ, журнал и
-постановка работ фиксируются одной транзакцией.
+**`idempotency_keys`** — повторяемые команды агентов и людей (§11.2). Тот же ключ с другим запросом — конфликт.
+`no_replay` — ответ с секретом не сохранён, повтор отвечает 409; CHECK `jsonb_has_secret()` отклоняет документ с
+токеном, временным паролем или `Set-Cookie` на любой глубине, он же стоит на `action_log.before/after`. Доменная
+запись, ответ, журнал и постановка работ фиксируются одной транзакцией.
 
-**`action_log`** — кто, что, с чем, куда и когда (§4, §11.1).
-`id bigint IDENTITY` (PK), `at`, `model_id?`, `actor_type` (`human | agent | system`),
-`actor_id?`, `actor_label`, `action` (`draft.accept`, `placement.confirm`,
-`promo.delivery.sent`, `blob.purge`, `order.revision.done`), `entry_kind`
-(`action | change`), `item_id?`, `request_id?`,
-`work_id?`, `subject_kind`, `subject_id?`, `subject_label` (`PPV-073`,
-`PPV-073/teaser` — читается после удаления), `before jsonb?`, `after jsonb?`,
-`result` (`ok | denied | error`), `payload_version`. Без партиций; BRIN по `at`;
-индексы `(model_id, subject_kind, subject_id, at DESC)` — по объекту,
-`(model_id, at DESC)` — по времени, `(actor_id, at DESC)`; частичный
-`(model_id, item_id, at DESC) WHERE entry_kind = 'action'` — «История». Пишут триггер
-`log_row_change()` и код типизированных событий; UPDATE и DELETE запрещены.
-Секреты и сырые заголовки не пишутся; фон пишет итог шага, не каждый кадр.
+**`action_log`** — кто, что, с чем, куда и когда (§4, §11.1). `entry_kind = 'action'` — «История» и лента, `change` —
+строки триггера `log_row_change()` (схема §9.3); `subject_label` (`PPV-073/teaser`) читается после удаления. UPDATE и
+DELETE запрещены. Секреты и сырые заголовки не пишутся; фон пишет итог шага, не каждый кадр.
 
-**`backup_checkpoints`** — точка восстановления (§12.3; создана в `0022_hub_orders`: копия
-базы на маке сообщает о себе точкой `db_only`, `run_id` у неё пуст, `reported_by` — агент,
-`dump_bytes` — размер дампа). `id`, `run_id`,
-`db_snapshot_at`, `dump_key`, `dump_sha256`, `required_manifest_key` (список нужных
-SHA-256 мастеров и загрузок, снятый из того же снимка PostgreSQL, что и дамп, через
-`pg_export_snapshot`), `required_count`, `missing_count`, `state` (`db_only |
-complete | expired`), `repository`, `finalized_at`, `last_restore_test_at`.
-`complete` — только когда каждый нужный хэш есть в снимке хранилища; дневной дамп при
-ночных блобах — `db_only`. Экран состояния показывает последнюю полную точку отдельно
-от последнего дампа.
+**`backup_checkpoints`** — точка восстановления (§12.3; создана в `0022_hub_orders`: копия базы на маке сообщает о
+себе точкой `db_only`, `run_id` у неё пуст, `reported_by` — агент). `required_manifest_key` — список нужных SHA-256
+мастеров и загрузок, снятый из того же снимка PostgreSQL, что и дамп, через `pg_export_snapshot`. `complete` — только
+когда каждый нужный хэш есть в снимке хранилища; дневной дамп при ночных блобах — `db_only`. Экран состояния
+показывает последнюю полную точку отдельно от последнего дампа.
 
 ## 4. Списки значений и ограничения
 
@@ -1236,61 +784,35 @@ teaser pic raw ed clip thumb cap`), `media_kind`, `platform` (`fansly onlyfans`)
 работу» — просто смена состояния. Хэши, проверки и записи прогонов остаются. Следующий
 скан ту же ревизию не поднимает: черновик занимает `source_revision_id`.
 
-**Коллизия PPV-032 при импорте.** Проход по метаданным снимка: три
-`legacy_number_claims` на 032, счётчик поднят выше 072 (`[PPV-073]` на диске тоже
-записан). Принятие: `milk` — `keep` 032; `halloween` и `brown_set` — `renumber`,
-номера с живого счётчика уже после всех резервов. У всех трёх `aliases`
-`legacy_id = 'PPV-032'` (`public`) — поиск «ппв 32» находит три карточки.
+**Коллизия PPV-032 при импорте.** Проход по метаданным снимка: три `legacy_number_claims` на 032, счётчик поднят выше
+072 (`[PPV-073]` на диске тоже записан). Принятие: `milk` — `keep` 032; `halloween` и `brown_set` — `renumber`, номера
+с живого счётчика уже после всех резервов. У всех трёх `aliases` `legacy_id = 'PPV-032'` — поиск «ппв 32» находит три
+карточки.
 
-## 7. Развилки владельца, оставленные в SPEC §13
+## 7. Развилки владельца
 
-Схема выбирает значение по умолчанию и отмечает, что владелец не решал:
+Решены 08.09 и 11.09.2026 (владелец или умолчания схемы по его поручению):
 
-| Вопрос | По умолчанию в схеме |
-|---|---|
-| Менеджер с правом на одну страницу и общий каталог модели | читает общий каталог, меняет план и отметки своих страниц; приёмка, правка каталога и промо — право на модель |
-| Хранение старых версий мастеров | хранятся все принятые версии; чистка принятых — отдельная политика, до неё места они занимают |
-| Подтверждённая хронология после перемонтажа | остаётся при прежней версии с отметкой «для прежней версии», новая версия размечается черновиком |
-| Задача «залить в vault» при уже лежащем файле | задача выполнена присутствием нужных версий в альбоме; требование именно новой заливки — отдельный признак строки |
-| Человек и заказы через API | §8.2 как процесс и набор кнопок; скрытого запрета по типу принципала нет |
-| Смена типа объекта после номера | новый объект и алиас, прямого UPDATE нет |
-| Разделение пачки RAW | исходный номер остаётся у одной части, остальным — новые |
-
-Решены 08.09.2026 и записаны в SPEC: подготовленный план держит выбранную версию
-до явной замены; живая подборка `PRM` следует текущей версии, подготовленная и
-переданная выгрузка закреплены.
-
-Решены 11.09.2026. Владелец: прав на страницу нет (первая развилка снята, колонка
-`principal_grants.account_id` убрана); все принятые версии хранятся, чистка — отдельная
-политика после обкатки; люди правят заказы теми же командами, что агент. По поручению
-владельца приняты умолчания схемы: подтверждённая хронология остаётся за прежней
-версией, новая размечается черновиком; «залить в vault» выполнено наличием нужных
-версий в альбоме, отдельная заливка — флаг `requires_new_upload` у строки плана;
-смена типа — новый объект, алиас и перенаправление, прямого UPDATE нет; при
-разделении пачки RAW номер оставляет часть, которую выбрал КМ (по умолчанию самая
-большая), остальные получают новые номера, старые под-хендлы остаются алиасами.
+- подготовленный план держит выбранную версию до явной замены; живая подборка `PRM` следует текущей версии,
+  подготовленная и переданная выгрузка закреплены;
+- прав на страницу нет, только на модель;
+- все принятые версии мастеров хранятся, чистка — отдельная политика после обкатки;
+- люди правят заказы теми же командами, что агент; скрытого запрета по типу принципала нет;
+- подтверждённая хронология остаётся за прежней версией, новая размечается черновиком;
+- «залить в vault» выполнено наличием нужных версий в альбоме, отдельная заливка — флаг `requires_new_upload` у строки
+  плана;
+- смена типа — новый объект, алиас и перенаправление, прямого UPDATE нет;
+- при разделении пачки RAW номер оставляет часть, которую выбрал КМ (по умолчанию самая большая), остальные получают
+  новые номера, старые под-хендлы остаются алиасами.
 
 ## 8. Что изменено в норме вместе со схемой
 
-SPEC §4 — сущности Asset, AssetVersion, ItemMembership, AssetManifest и абзац
-«Таблицы ядра»; §6.4 — проход по метаданным до байтов; §7 и §7.1 — правило версий
-в плане и подборке; §9.1 — производные по поколениям; §12.3 — точки «только БД» и
-полные; §13 — сужен пункт о схеме, добавлены развилки. naming §3 и §5 — уникальная
-версия `uN` перед `vN`.
-
-11.09.2026: SPEC §4.2 (71 таблица, правила владения, закрытие составов и квитанций,
-шаги файловых операций, `text` + CHECK), §4 и §7 (флаг «второй человек в кадре», запрет
-OnlyFans без отметок верификации), §5 и §8.2 (заказ сдан при всех частях; люди правят
-заказы), §11.1 (права на модель, не на страницу), §12.0 (миграции по этапам, без enum),
-§13 (сняты пункты о втором лице, формате журнала и развилках схемы); PRD §5; PLAN
-этапы 1–2. Остаётся в §13: числовые пороги, провайдер разметки, передача PII внешнему
-LLM.
+Правки SPEC, PRD и naming от 08.09 и 11.09.2026, внесённые вместе со схемой, — в истории git этих файлов.
 
 ## 9. Изменения 11.09.2026
 
-Итог конкурентного планирования (два независимых планировщика, четыре раунда
-анонимной сверки, все спорные пункты закрыты обоюдным «да»; решения владельца 11.09).
-Уровень колонок и ограничений; при расхождении со схемой §1–§7 сильнее этот раздел.
+Итог конкурентного планирования (два независимых планировщика, четыре раунда анонимной сверки; решения владельца
+11.09). При расхождении со схемой §1–§7 сильнее этот раздел.
 
 ### 9.1. Убранные таблицы (78 → 71)
 
@@ -1308,196 +830,96 @@ LLM.
 
 ### 9.2. Изменения по таблицам
 
-- **`models`**: убран `catalog_revision` (горячая строка). Индекс каталога — view
-  `catalog_index` над `content_items`, `item_tags`, `annotation_fields`; браузер
-  обновляет снимок модели целиком (ETag) в фоне, как разрешает SPEC §12.0. Инкремент по
-  счётчику небезопасен: номер выдаётся при старте транзакции, не при коммите, и
-  браузер может навсегда пропустить позднее закоммиченное изменение.
-- **`content_items`**: убраны `tags_cache`, `markup_state`,
-  `second_person_verified_at/by`; `has_second_person boolean` без умолчания: пусто —
-  «не проверено» (импорт легаси и любая приёмка, где группа осталась без ответа), вопрос —
-  один раз, при первой постановке на OnlyFans, ответить может и агент (30.10.2026;
-  предлагаемое значение — на `inbox_groups`); на
-  OnlyFans ставится только `false`, отмеченный и не проверенный — нет
-  (команда плана, замена состава и вставка готового монтажа отклоняют; поздняя галочка
-  отменяет невыполненные задания на OnlyFans, история остаётся); добавлены
-  `promo_channel_id?`, `default_contractor_id?` (схема §9.1); UNIQUE `(model_id, id, type)`
-  как цель для копии типа; `type`, `number`, `model_id` неизменны триггером.
-- **Копия типа**: дочерние таблицы (`item_memberships`, `ppv_releases`,
-  `custom_order_deliveries`, `promo_deliveries`, `placements` — `item_type?` в паре с
-  `item_id?`) несут `item_type` с FK `(model_id, item_id, item_type)` и CHECK
-  допустимых пар «тип — роль» из naming §3 — у членства только при `kind = 'owned'`,
-  ссылки `PRM` его не проходят. Без триггеров.
-- **Владение сквозь связи**: `item_memberships UNIQUE (model_id, item_id, id)` и
-  отложенный FK обложки `(model_id, id, cover_membership_id)`; `surfaces UNIQUE
-  (model_id, account_id, id)` и FK `(model_id, account_id, surface_id)` у строк плана и
-  размещений; каждая ссылка на версию несёт `asset_id` и FK `(model_id, asset_id,
-  version_id)` (членства, строки состава, `placement_assets`, квитанции);
-  `custom_order_deliveries UNIQUE (model_id, order_id, id)` и FK `(model_id, order_id,
-  delivery_id)` из `custom_order_revisions.fixed_delivery_id` и из
-  `custom_order_deliveries.retracts_id`; `corrects_id` улики — составной FK на то же
-  размещение, один преемник.
-- **`assets` / `item_memberships`**: `variant_no int NOT NULL DEFAULT 0` на обеих
-  таблицах (0 — базовый файл; `assets CHECK ((variant_kind = 'uniq') = (variant_no >
-  0))`, naming §5 требует `_uN` при N ≥ 1); `assets UNIQUE (model_id, id, variant_no)`,
-  членство копирует номер с FK `(model_id, asset_id, variant_no)` — NOT NULL с обеих
-  сторон, иначе Postgres пропускает проверку при NULL; вычисляемого `handle` нет, хендл
-  считается в view и коде; частичный UNIQUE `(model_id, item_id, role, ordinal,
-  variant_no) WHERE kind = 'owned'` NULLS NOT DISTINCT по `ordinal`, так `master`, `u1`,
-  `u2` живут рядом, а подборка `PRM` держит ссылками два мастера; снятые хендлы не
-  переиспользуются; `created_in_item_id`, `item_id`, `asset_id`, `kind` членства
-  неизменны.
-- **`asset_versions`**: убран `retired_at` (владелец хранит все версии); строка
-  неизменна; `master_sha256` — FK на `blobs`.
-- **`asset_manifests`**: состояния нет — состав вставляется закрытым одной транзакцией;
-  заголовок несёт `entry_count int NOT NULL CHECK (> 0)`, неизменен; позиции строк
-  `1..entry_count`, UNIQUE `(model_id, manifest_id, position)`; отложенный триггер на
-  коммите сверяет число строк с `entry_count`, поэтому поздняя вставка валит
-  транзакцию; UPDATE и DELETE заголовка и строк запрещены триггером и REVOKE; потребители
-  ссылаются на `(model_id, id)`. FK на константу `'sealed'` невозможен и не нужен.
-  Проверки `xmin` нет: ломается под savepoint и ничего не добавляет.
-- **`annotation_fields`**: вместо `target_kind/target_id` четыре ссылки `item_id?`,
-  `version_id?`, `group_id?`, `draft_id?` с составными FK и CHECK «ровно одна»; UNIQUE
-  NULLS NOT DISTINCT `(model_id, item_id, version_id, group_id, draft_id, field)`;
-  предложение ИИ применяется только при совпадении ожидаемой версии поля и
-  неподтверждённом поле; `platform_texts` держат свои `value_version` /
-  `confirmed_value_version`, `platform_text` из `annotation_fields.field` убран.
-- **`tags` / `item_tags`**: обычный FK `item_tags.tag_id → tags (id)` и триггер
-  «тег общий (`model_id IS NULL`) или своей модели»; область тега неизменна. Составной
-  FK на общие теги не работает: ссылающиеся колонки NOT NULL, проверка идёт и падает.
-- **`posting_plan_rows`**: `slot_tz text NOT NULL` копируется из `models.timezone`,
-  `slot_at timestamptz NOT NULL` пишет команда, триггер сверяет `slot_at = (slot_date +
-  coalesce(slot_time,'00:00')) AT TIME ZONE slot_tz`; вычисляемой колонки нет
-  (`timezone(text, timestamp)` не IMMUTABLE, пояс лежит в другой таблице); флаг
-  `requires_new_upload boolean NOT NULL DEFAULT false`. То же для
-  `ppv_releases.release_date`.
-- **`download_receipts` / `download_receipt_entries`**: квитанция вставляется целиком,
-  когда известны байты, имена и хэши; источник — `manifest_id` (карточка и план дают
-  закрытый состав); строки несут `asset_version_id` плюс неизменный хэш исходника.
-  Скачивание исходника и превью с черновика (SPEC §6.1) квитанции не пишет: ID у
-  черновика нет, точной улики оно не даст; кто, что и когда скачал — в журнале
-  (30.09.2026). Закрытие как у составов
-  (`entry_count`, позиции, отложенная сверка, запрет UPDATE/DELETE); исправление —
-  новая связанная квитанция; индекс `(model_id, asset_version_id, receipt_id)` (в схеме §3.5
-  индекс ссылался на `issued_at` другой таблицы); выданный хэш хранится, даже если
+- **`models`**: убран `catalog_revision` (горячая строка). Инкремент по счётчику небезопасен: номер выдаётся при старте
+  транзакции, не при коммите, и браузер может навсегда пропустить позднее закоммиченное изменение. Индекс каталога —
+  view `catalog_index`, браузер обновляет снимок модели целиком (ETag) в фоне (§12.0).
+- **`content_items`**: `has_second_person` без умолчания: пусто — «не проверено» (импорт легаси и любая приёмка, где
+  группа осталась без ответа), вопрос — один раз, при первой постановке на OnlyFans, ответить может и агент
+  (30.10.2026); на OnlyFans ставится только `false` (команда плана, замена состава и вставка готового монтажа
+  отклоняют; поздняя галочка отменяет невыполненные задания на OnlyFans, история остаётся). `type`, `number`,
+  `model_id` неизменны триггером.
+- **Копия типа**: дочерние таблицы (`item_memberships`, `ppv_releases`, `custom_order_deliveries`, `promo_deliveries`,
+  `placements`) несут `item_type` с FK `(model_id, item_id, item_type)` и CHECK допустимых пар «тип — роль» из naming
+  §3 — у членства только при `kind = 'owned'`, ссылки `PRM` его не проходят. Без триггеров.
+- **Владение сквозь связи**: составной FK несёт не только модель, но и владельца: обложка — членство своего объекта,
+  поверхность — своей страницы, версия — своего файла (каждая ссылка на версию несёт `asset_id`), сдача, её отзыв и
+  закрытая ею правка — своего заказа, исправление улики — своего размещения.
+- **`assets` / `item_memberships`**: `variant_no` — `NOT NULL DEFAULT 0` на обеих таблицах (0 — базовый файл, naming §5
+  требует `_uN` при N ≥ 1); членство копирует номер FK — `NOT NULL` с обеих сторон, иначе Postgres пропускает проверку
+  при NULL. Вычисляемого `handle` нет, хендл считается в view и коде. `master`, `u1`, `u2` живут рядом, подборка `PRM`
+  держит ссылками два мастера; снятые хендлы не переиспользуются.
+- **`asset_versions`**: `retired_at` нет — владелец хранит все версии.
+- **`asset_manifests`**: состояния нет — состав вставляется закрытым одной транзакцией. Заголовок несёт `entry_count`;
+  отложенный триггер на коммите сверяет с ним число строк, поэтому поздняя вставка валит транзакцию; UPDATE и DELETE
+  заголовка и строк запрещены триггером и REVOKE. FK на константу `'sealed'` невозможен и не нужен. Проверки `xmin`
+  нет: ломается под savepoint и ничего не добавляет.
+- **`annotation_fields`**: вместо `target_kind/target_id` — четыре ссылки с составными FK и CHECK «ровно одна».
+  Предложение ИИ применяется только при совпадении ожидаемой версии поля и неподтверждённом поле; `platform_texts`
+  держат свои `value_version` / `confirmed_value_version`.
+- **`tags` / `item_tags`**: обычный FK на `tags (id)` и триггер «тег общий (`model_id IS NULL`) или своей модели»;
+  область тега неизменна. Составной FK на общие теги не работает: ссылающиеся колонки NOT NULL, проверка идёт и падает.
+- **`posting_plan_rows`**: `slot_tz` копируется из `models.timezone`, `slot_at` пишет команда или триггер, триггер их
+  сверяет; вычисляемой колонки нет (`timezone(text, timestamp)` не IMMUTABLE, пояс лежит в другой таблице).
+- **`download_receipts` / `download_receipt_entries`**: квитанция вставляется целиком, когда известны байты, имена и
+  хэши; закрытие — как у составов. Скачивание исходника и превью с черновика (§6.1) квитанции не пишет: ID у черновика
+  нет, точной улики оно не даст; кто, что и когда скачал — в журнале (30.09.2026). Выданный хэш хранится, даже если
   производная позже удалена; завершение и обрыв передачи — запись журнала.
-- **`master_checks`**: `decision` — как получен мастер, CHECK `encode | copy | skipped_hdr |
-  skipped_av1 | skipped_lowrate | skipped_audio` (`copy` — веб-загрузка результата КМ;
-  «Другое» сжимается по общим правилам); `verdict` — исход
-  проверки, без пропусков: исходы `tools/compress-library.sh` `ok`,
-  `unreadable`, `bigger_than_source`, `timing_drift`, `timing_uncomparable`,
-  `audio_mismatch`, `audio_offset`, `audio_tracks_lost`, `encode_failed`,
-  `frame_mismatch`, `result_decode_errors`, `publish_failed`, `source_decode_errors`,
-  `source_truncated` и `metadata_mismatch` (метаданные или размер с учётом поворота у
-  результата не те, что у источника: SPEC §9.2 требует их сверки, у скрипта такого исхода
-  нет; 30.10.2026); `decision` пуст только при `unreadable` — исходник не открылся, правило
-  не применить; `enc_ms`, `verify_ms`, `src_frames`, `dst_frames`, `crf`,
-  `report jsonb`; у проваленной проверки может не быть хэша мастера;
-  результат на каждую попытку: UNIQUE `(source_sha256, recipe_digest, work_id,
-  attempt)` (прежний ключ сталкивался на повторном `ok`). Принятие (30.10.2026): `encode`
-  с `ok` — мастер из кодирования; `copy`, `skipped_*`, `bigger_than_source` и сбой
-  кодирования — мастер сам исходник (`inbox_drafts.master_is_source`) после полного
-  декода и probe с `ok`; битый исходник (`source_decode_errors`, `source_truncated`) —
-  только «Принять как есть» КМ, если файл открывается и превью собралось (действие ставит
-  `master_verified_at`, пишется в журнал); `unreadable` ждёт замены в черновике. Мастера,
+- **`master_checks`**: `decision` — как получен мастер (`copy` — веб-загрузка результата КМ; «Другое» сжимается по
+  общим правилам), пуст только при `unreadable` — исходник не открылся, правило не применить. `verdict` — исход
+  проверки, без пропусков: исходы `tools/compress-library.sh` и `metadata_mismatch` (метаданные или размер с учётом
+  поворота у результата не те, что у источника: §9.2 требует их сверки, у скрипта такого исхода нет; 30.10.2026). У
+  проваленной проверки может не быть хэша мастера; результат — на каждую попытку работы. Принятие (30.10.2026):
+  `encode` с `ok` — мастер из кодирования; `copy`, `skipped_*`, `bigger_than_source` и сбой кодирования — мастер сам
+  исходник (`inbox_drafts.master_is_source`) после полного декода и probe с `ok`; битый исходник
+  (`source_decode_errors`, `source_truncated`) — только «Принять как есть» КМ, если файл открывается и превью
+  собралось (действие ставит `master_verified_at`, пишется в журнал); `unreadable` ждёт замены в черновике. Мастера,
   сжатые на winpc при замерах, в продукт не переносятся — всё пережимается.
-- **`blobs`**: убраны `registered_from_draft_id`, `state_generation`; строка не
-  удаляется никогда; состояние `purging` живёт в `storage_operations`, не в
-  `blobs.state`. Ссылки-удержания — настоящие FK на `blobs (sha256)`:
-  `asset_versions.master_sha256`, `inbox_drafts.master_sha256`,
-  `inbox_drafts.source_blob_sha256?`, `web_uploads.sha256`,
-  `work_operations.output_sha256`; колонки-отпечатки (`source_revisions.source_sha256`,
-  `asset_versions.source_sha256`, `master_checks.*`) FK не являются и ничего не держат.
+- **`blobs`**: состояние `purging` живёт в `storage_operations`, не в `blobs.state`. Ссылки-удержания — настоящие FK на
+  `blobs (sha256)`; колонки-отпечатки (`source_revisions.source_sha256`, `asset_versions.source_sha256`,
+  `master_checks.*`) FK не являются и ничего не держат.
 - **`source_revisions`**: наблюдённые идентификатор и метаданные неизменны, но
   `source_sha256`, `verified_at`, `verified_route` заполняются один раз (NULL → значение)
   после скачивания и проверки; триггер разрешает только этот переход.
-- **`inbox_drafts`**: `rejected_at`, `reopened_at?`, `reopen_count`; переход `resolved →
-  ready` только при `outcome = 'rejected'` и пока байты не удалены командой владельца
-  (`blobs.state = 'present'`), срока нет (30.10.2026); принятые, дополнившие объект и
-  дубли-алиасы заново не открываются.
-- **`principal_grants`**: убран `account_id`; UNIQUE один живой грант на
-  `(principal_id, model_id)`. Убраны `accounts.second_person_policy` и вид ревью
-  `verification_required`.
-- **`policy_settings`**: `model_id?` (NULL — глобальная строка: выключатели SPEC §8
-  и, с 30.09.2026, пороги защиты входа SPEC §11.1; общий запрет сильнее разрешения по
-  модели; изменение 13.09.2026, прежде глобальных строк не было), вторая модель
-  получает модельные строки из bootstrap,
-  `account_id?`, `item_type?`, `value jsonb?`, UNIQUE NULLS NOT DISTINCT
-  `(model_id, account_id, item_type, key)`; приоритет модель+аккаунт+тип
-  → модель+аккаунт → модель+тип → модель → глобально (так берутся пороги); выключатель
-  включён, только если хотя бы на одном уровне от глобального до его области стоит
-  «включено» и ни на одном — «выключено»; SQL NULL = не задано = выключено, JSON `null`
-  отклоняется; валидатор на ключ; сидов нет; решения хранят снимок разрешённых
-  значений и версий.
-- **`id_counters`**: `legacy_reserved_at timestamptz?` — ставит проход по метаданным
-  снимка на этапе 3 (SPEC §6.4) или bootstrap для модели и типа без легаси; пока пусто
-  для типа, у которого по конфигурации есть легаси, приёмка номер не выдаёт (иначе PPV
-  на этапе 2 получил бы `PPV-001` заново). Начальный `next_number` задаёт bootstrap.
-- **`work_operations`**: `paused_reason text?` (`switch_off:<ключ>`) — исполнитель, взяв
-  работу выключенной области (SPEC §8), ставит причину и отпускает работу; включение
-  снимает причину у работ своего ключа и ставит `next_attempt_at = now()`; захват —
-  `paused_reason IS NULL AND state IN ('pending','retry_wait') AND next_attempt_at <=
-  now()` или `state = 'running' AND lease_until < now()`; прежний
-  `state <> 'succeeded'` захватывал отменённые и проваленные; поколение аренды
-  проверяется на каждом чекпойнте, продлении и завершении; потерявший аренду
-  останавливает свой процесс; успех неизменен; выборка — `FOR UPDATE SKIP LOCKED` по
-  видам своей роли; периодическая работа — новая строка на интервал (интервал в
-  `work_key`, поток в `stream_key`); восстановление после падения — тот же захват по
-  истёкшей аренде (продление аренды, выборка и периодика — 30.09.2026, pg-boss снят).
-  `model_id` пустым бывает только здесь, в `idempotency_keys`, `action_log`, у глобальных
-  строк `policy_settings` и у общих тегов; CHECK: строка без модели не несёт модельных
-  целей; PK `id` и UNIQUE `(model_id, id)`: ссылки модельных таблиц на работу составные
-  `(model_id, work_id)`, работа без модели в них не попадает; структурный тест держит
-  этот список исключений и это правило.
-  Исполнитель (`packages/db/src/work`, 30.10.2026): места внутри роли — `fetch`
-  (`FETCH_JOBS`), `encode` (`ENCODE_JOBS`: `derive_video`, `encode_master`, `verify_master`,
-  `uniq_render`), `copy` (`COPY_JOBS`: `render`, `render_compat`, `extract_frame`, `video_print`), `image`
-  (`IMAGE_JOBS`) и `general` — остальные виды `worker`; больший `priority` идёт раньше;
-  попытка считается при захвате, возврат при остановке и пауза выключателем её снимают,
-  падение процесса — нет; итог и доменная запись результата (`commit`) — одна транзакция под
-  проверкой поколения; исход каждой попытки — событие `work.succeeded | retry | failed |
-  returned | paused` в журнале; отсрочка (`WorkDeferred`: работа ждёт другую, место или
-  предзабор) событий не пишет — её минутные повторы раздували журнал миллионами строк. Планировщик пишет `work_key = <stream_key>@<начало
-  интервала>` по часам базы.
-- **`custom_orders` / `custom_order_deliveries`**: `expects_video boolean NOT NULL`,
-  `expects_photos boolean NOT NULL`, `photo_count?`, CHECK `(expects_video OR
-  expects_photos)`; `video_completed_at/by?`, `photos_completed_at/by?` ставит команда
-  агента (фото — число разных логических файлов по действующим сдачам ≥ `photo_count`,
-  если задано; несколько роликов — одна часть «видео», отмечается, когда пришли все);
-  `deliveries.part` CHECK `video | photos`; отзыв сдачи — новая строка с `retracts_id`
-  (составной FK на тот же заказ), `manifest_id NULL`, UNIQUE `(retracts_id)`; UNIQUE
-  `(model_id, order_id, manifest_id)` становится частичным `WHERE manifest_id IS NOT
-  NULL`; `delivered` ⇔ все ожидаемые части сданы и не отозваны; `closed` требует
-  `delivered` и отсутствия открытых правок; все изменения заказа сериализуются на строке
-  заказа. Таблицы частей нет (заказы из нескольких видео редки — решение владельца
-  11.09).
-- **`placements` / `placement_evidence`**: время события может быть неизвестно, если
-  есть улика (`event_precision`) — заявки легаси без даты; CHECK на тройку `(source,
-  kind, strength)`: `manual_confirm` и `reused_pair → exact`, `import → claim`, `hub →
-  hub_observation_id NOT NULL`, а у отрицающих видов `manual_reject | retract |
-  outside_catalog` `strength IS NULL` — отказ ничего не утверждает и не должен
-  считаться слабой положительной заявкой (прежний CHECK делал ручную улику точной
-  всегда).
-- **`hub_posts`**: убран `matched_placement_id` — один пост бывает двумя размещениями
-  (стена и FYP с общим `external_post_ref`, схема §3.6); связь выводится из размещений по
-  `external_post_ref` и поверхности, очередь неразобранных — `NOT EXISTS`.
-- **`action_log`**: `id bigint IDENTITY`, `at`, `model_id?`, `actor_type (human | agent
-  | system)`, `actor_id?`, `actor_label`, `action`, `entry_kind (action | change)`,
-  `item_id?`, `request_id?`, `work_id?`,
-  `subject_kind`, `subject_id?`, `subject_label`, `before jsonb?`, `after jsonb?`,
-  `result (ok | denied | error)`, `payload_version`. Без партиций; BRIN по `at`; индексы
-  `(model_id, subject_kind, subject_id, at DESC)`, `(model_id, at DESC)`, `(actor_id, at
-  DESC)`. Механика — схема §9.3.
-- **`sessions`, `api_tokens`**: без изменений, отдельно.
+- **`inbox_drafts`**: переход `resolved → ready` только при `outcome = 'rejected'` и пока байты не удалены командой
+  владельца (`blobs.state = 'present'`), срока нет (30.10.2026); принятые, дополнившие объект и дубли-алиасы заново не
+  открываются.
+- **`policy_settings`**: приоритет (схема §3.1) — так берутся пороги; выключатель включён, только если хотя бы на одном
+  уровне от глобального до его области стоит «включено» и ни на одном — «выключено». Вторая модель получает модельные
+  строки из bootstrap.
+- **`id_counters`**: без `legacy_reserved_at` PPV, принятый до импорта, получил бы `PPV-001` заново.
+- **`work_operations`**: исполнитель, взяв работу выключенной области (§8), ставит `paused_reason` и отпускает её;
+  включение снимает причину у работ своего ключа и ставит `next_attempt_at = now()`; захват — `paused_reason IS NULL
+  AND state IN ('pending','retry_wait') AND next_attempt_at <= now()` или `state = 'running' AND lease_until < now()`;
+  прежний `state <> 'succeeded'` захватывал отменённые и проваленные; поколение аренды проверяется на каждом
+  чекпойнте, продлении и завершении; потерявший аренду останавливает свой процесс; успех неизменен; выборка — `FOR
+  UPDATE SKIP LOCKED` по видам своей роли; периодическая работа — новая строка на интервал (интервал в `work_key`,
+  поток в `stream_key`); восстановление после падения — тот же захват по истёкшей аренде (продление аренды, выборка и
+  периодика — 30.09.2026, pg-boss снят). Работа без модели не несёт модельных целей; `model_id` пустым бывает только
+  здесь, в `idempotency_keys`, `action_log`, у глобальных строк `policy_settings` и у общих тегов: ссылки модельных
+  таблиц на работу составные, работа без модели в них не попадает; структурный тест держит этот список исключений и
+  это правило. Исполнитель (`packages/db/src/work`, 30.10.2026): места внутри роли — `fetch` (`FETCH_JOBS`), `encode`
+  (`ENCODE_JOBS`: `derive_video`, `encode_master`, `verify_master`, `uniq_render`), `copy` (`COPY_JOBS`: `render`,
+  `render_compat`, `extract_frame`, `video_print`), `image` (`IMAGE_JOBS`) и `general` — остальные виды `worker`;
+  больший `priority` идёт раньше; попытка считается при захвате, возврат при остановке и пауза выключателем её
+  снимают, падение процесса — нет; итог и доменная запись результата (`commit`) — одна транзакция под проверкой
+  поколения; исход каждой попытки — событие `work.succeeded | retry | failed | returned | paused` в журнале; отсрочка
+  (`WorkDeferred`: работа ждёт другую, место или предзабор) событий не пишет — её минутные повторы раздували журнал
+  миллионами строк. Планировщик пишет `work_key = <stream_key>@<начало интервала>` по часам базы.
+- **`custom_orders` / `custom_order_deliveries`**: заказ ждёт видео, фото или обоих. Отметку части ставит команда агента
+  (фото — число разных логических файлов по действующим сдачам ≥ `photo_count`, если задано; несколько роликов — одна
+  часть «видео», отмечается, когда пришли все); отзыв сдачи — новая строка с `retracts_id`; `delivered` ⇔ все ожидаемые
+  части сданы и не отозваны; `closed` требует `delivered` и отсутствия открытых правок; все изменения заказа
+  сериализуются на строке заказа. Таблицы частей нет (заказы из нескольких видео редки — решение владельца 11.09).
+- **`placements` / `placement_evidence`**: время события может быть неизвестно, если есть улика (`event_precision`) —
+  заявки легаси без даты; CHECK на тройку `(source, kind, strength)`: `manual_confirm` и `reused_pair → exact`,
+  `import → claim`, `hub → hub_observation_id NOT NULL`, а у отрицающих видов `manual_reject | retract |
+  outside_catalog` `strength IS NULL` — отказ ничего не утверждает и не должен считаться слабой положительной заявкой
+  (прежний CHECK делал ручную улику точной всегда).
+- **`hub_posts`**: ссылки на размещение нет — один пост бывает двумя размещениями (стена и FYP с общим
+  `external_post_ref`, схема §3.6); связь выводится из размещений по `external_post_ref` и поверхности, очередь
+  неразобранных — `NOT EXISTS`.
 - **Миграции 0002 и 0003** (этап 2а, 30.10.2026) — где норма молчала, выбран самый простой
   вариант, который держит инварианты:
-  - `0002_bytes_sources` — `pipeline_versions`, байты и производные (`blobs`, `blob_probes`,
-    `blob_phashes`, `master_checks`, `storage_operations`, `rendition_generations`,
-    `rendition_artifacts`), источники (`sources`, `source_objects`, `source_paths`,
-    `source_revisions`) и FK `work_operations.output_sha256 → blobs`; `0003_catalog` —
-    каталог, приёмка, квитанции выдачи, типизированные цели работ, `blob_is_referenced`,
-    поиск и `catalog_index`. Колонки и FK на заказы (`inbox_groups.custom_order_id`,
-    `inbox_draft_candidates.order_id`) добавляет `0004_orders`.
   - Отпечатки, а не ссылки (FK на `blobs` нет): `blob_probes.sha256`, `blob_phashes.sha256`,
     `master_checks.*`, `storage_operations.blob_sha256` (иначе операция удаления держала бы
     свой же блоб), `rendition_generations.master_sha256`, `review_cases.blob_sha256`.
@@ -1519,14 +941,11 @@ LLM.
     скачивания, ни одному типу не подходит); `_uN` — только у мастера FYP; ссылка
     (`reference`) — только в `PRM`; `pinned_version_id` — только у ссылки. Сводка — в
     `values.rolesByType`, тест сверяет каждую пару.
-  - `content_items`: `raw_purpose` обязателен ровно у RAW, `name_in_media` — только у CUS,
-    `promo_channel_id` — ровно у PRM; триграммы по `title` и `title_en`. Публичный ID с
-    паддингом — функция `public_item_id(type, number)`.
-  - Квитанция выдачи всегда ссылается на закрытый состав (`manifest_id NOT NULL`, одиночное
-    скачивание — состав из одной версии); строка — ровно один выданный файл: артефакт,
-    мастер как есть или файл папки выдач; `UNIQUE (model_id, asset_version_id, id)` — цель
-    FK совпадений Hub (схема §9.6). Состав и квитанция сверяются отложенным триггером
-    `check_sealed_count` (число строк = `entry_count`, позиции `1..N`, код `CO004`).
+  - `content_items`: `raw_purpose` обязателен ровно у RAW, `name_in_media` — только у CUS, `promo_channel_id` — ровно у
+    PRM. Публичный ID с паддингом — функция `public_item_id(type, number)`.
+  - Строка квитанции — ровно один выданный файл: артефакт, мастер как есть или файл папки выдач; одиночное скачивание —
+    состав из одной версии. Состав и квитанция сверяются отложенным триггером `check_sealed_count` (число строк =
+    `entry_count`, позиции `1..N`, код `CO004`).
   - Черновик: `master_verified_at` только с `master_sha256`; принятие (`new_item | append`)
     — с `applied_item_id`; `alias` — с `duplicate_of_version_id`; `rejected` — с
     `rejected_at`. Возврат из `resolved` — триггер `inbox_draft_transition`: только из
@@ -1536,10 +955,7 @@ LLM.
     (`app.action`) и только когда его файл уже вышел из объекта (0015, 05.11.2026).
   - Тег чужой модели отклоняет триггер `item_tags_tag_scope` (код `CO006`); у `item_tags`
     есть `id` — субъект журнала, ключ по-прежнему `(model_id, item_id, tag_id)`.
-  - Ссылки, где норма не задала форму: `asset_manifest_entries.membership_id`,
-    `source_revisions.previous_id`, `provenance.voided_by_id` (исправление, один преемник) —
-    составные FK `(model_id, …)` без доп. колонок. `master_checks.work_id` обязателен.
-    `annotation_fields.value_version` начинается с 0 (поле подтверждено пустым).
+  - `annotation_fields.value_version` начинается с 0 (поле подтверждено пустым).
   - Поиск: `search_tsv` объекта — `russian` по `title` и описанию, `english` по `title_en`
     (конфигурация `russian` и сама стеммит латиницу как английскую); функции
     `catalog_tsquery(q)` и `catalog_search(model_id, q)` — объекты модели по названиям и
@@ -1577,27 +993,18 @@ LLM.
     — его `linked_at`, поэтому `retracted_at` не нужен. Отзыв снимает отметку своей части
     (команда ставит её снова, если часть всё ещё сдана); отзыв отзыва — `CO005`. UNIQUE
     `(model_id, order_id, manifest_id)` обычный: у отзывов состава нет, они не сталкиваются.
-  - `ordered_duration_raw` может быть пустым: у 2 из 41 изученной карточки длительности нет
-    (`legacy-and-import.md` §9.2); `duration_min_s/max_s` — целые секунды, как названы;
-    `name_in_media` по умолчанию `unknown`; `done_basis` — свободный текст; `tg_topic` и
-    `tg_message_id` — числа. Неизменны `model_id` и `id` заказа, у сообщений и правок ещё
-    `order_id`.
+  - `ordered_duration_raw` может быть пустым: у 2 из 41 изученной карточки длительности нет (`legacy-and-import.md`
+    §9.2); `duration_min_s/max_s` — целые секунды, как названы.
   - `catalog_index`: в конце добавлены `order_id` и `delivered_at` первой действующей сдачи
     CUS; `name_in_media` у CUS с заказом берётся из заказа.
 - **Миграция 0007** (`0007_promo`, этап 4в, 30.10.2026) — где норма молчала, выбран самый
   простой вариант:
   - `content_items.default_contractor_id` с составным FK и CHECK «только у `PRM`»; команда
     «Подготовить передачу» запоминает в нём выбранного подрядчика.
-  - `promo_deliveries`: копия типа `package_item_type = 'PRM'`; `channel_id` — снимок канала
-    подборки; `format` — снимок формата подрядчика при подготовке. CHECK
-    `promo_deliveries_sent` — как в §3.8; CHECK `promo_deliveries_prepared`: у передачи из
-    продукта есть `prepared_at/by`, а квитанция есть ровно в `prepared` и `sent`; у прошлого
-    пака из импорта нет формата, подготовки, квитанции и `corrects_id`.
-  - Переходы `preparing → prepared → sent` (триггер `promo_deliveries_transition`, отказ —
-    `CO005`); отправленная передача заморожена (`forbid_update_delete` с условием `state =
-    'sent'`), `receipt_id` пишется один раз (`set_once`), прикладная роль строку не удаляет.
-    Неизменны модель, подборка, канал, подрядчик, формат, состав, источник, `corrects_id` и
-    `prepared_at/by`.
+  - `promo_deliveries`: `channel_id` — снимок канала подборки; у передачи из продукта есть `prepared_at/by`, а квитанция
+    есть ровно в `prepared` и `sent`; у прошлого пака из импорта нет формата, подготовки, квитанции и `corrects_id`.
+  - Переходы `preparing → prepared → sent` (триггер `promo_deliveries_transition`, отказ — `CO005`); отправленная
+    передача заморожена, прикладная роль строку не удаляет.
   - Новая подготовка подборки тому же подрядчику до «Передано» заменяет прежнюю: новая строка
     с `corrects_id` (один преемник); заменённая из списков уходит, «Передано» на ней — 422
     `handoff_replaced`. «Не собралось» не хранится: это `preparing`, чья работа `export`
@@ -1639,19 +1046,13 @@ LLM.
     тизер, не отмечается); строка везёт состав или то, чего ждёт (`expected_type` FYP или PPV,
     `expected_role = 'teaser'`) или несобранную уникальную версию фупа (`uniq_variant_no` —
     номер `uN`, состав запечатывает `uniq_render`, когда версия собрана); отмена — по желанию
-    с причиной. Поля публикации: `caption`,
-    `tier_refs` (пусто — подписчики), `price_mills`, `repost`, `album_name`. Колонки 5б
-    (`hub_publication_id` и статусы) добавит `0009_publications`.
-  - Связи со строкой плана (`placements.plan_row_id`, `download_receipts.plan_row_id`,
-    `web_uploads.plan_row_id`) добавляет `0006`; удалить строку нельзя, пока на неё ссылается
-    квитанция или размещение (FK `RESTRICT`).
+    с причиной.
+  - Удалить строку плана нельзя, пока на неё ссылается квитанция или размещение (FK `RESTRICT`).
   - Размещение без внешнего ID (отметка КМ, «Отметить и подтвердить», заявка) — ключ
     `manual_key`, UNIQUE на поверхности; `event_precision` (`exact | day | unknown`) — заявка
     легаси без даты; `surface_source` дополнен `import` (поверхность по правилу импорта).
-    `placement_assets` несёт `id` (субъект журнала) и простой FK на выданный файл.
   - Улика: тройка `(source, kind, strength)` — одним CHECK без списков; `retract` всегда со
-    ссылкой на отзываемое, `legacy_claim` — со своей заявкой. `hub_observation_id` без FK до
-    `0008_hub`.
+    ссылкой на отзываемое, `legacy_claim` — со своей заявкой.
   - Заявки легаси: при `resolved` ровно одна цель и время, иначе целей нет; версия — парой
     `resolved_asset_id`, `resolved_version_id`; заявка номера ссылается на свою заявку имени
     (`claim_id`, UNIQUE — естественный ключ).
@@ -1709,121 +1110,48 @@ LLM.
 
 ### 9.4. Неизменяемость и проверки
 
-- `forbid_change(cols)`: `model_id`, `type`, `number`, `created_in_item_id`,
-  `item_id` / `asset_id` / `kind` членства, заголовок состава и квитанции.
-  `forbid_update_delete()` + `REVOKE UPDATE, DELETE` у прикладной роли на
-  `asset_versions`, `asset_manifests`, `asset_manifest_entries`, `download_receipts`,
-  `download_receipt_entries`, `custom_order_deliveries`, `placement_evidence`,
-  `hub_observations`, `hub_agent_calls`, `action_log`.
-  Тест перечисляет все охраны.
-- Приёмочные тесты (Testcontainers, PostgreSQL 18, прикладная роль): чистое применение
-  и повтор без изменений; два раннера одновременно; обрыв между DDL и записью версии;
-  несовпадение контрольной суммы останавливает запуск; золотой `schema.sql`; равенство
-  со списками значений в коде; структурный тест `model_id`; сгенерированные
-  отрицательные тесты на каждый составной FK (`23503`) и ручные внутри модели (чужая
-  поверхность, чужая версия, чужая обложка, чужая сдача, исправление на
-  чужом размещении, общий тег работает, чужой частный тег нет, работа без модели с
-  модельной целью); негативы по каждому ограничению схемы §4 с поправками (повтор номера,
-  второй объект из группы, второй черновик на ревизию, приёмка без проверенного мастера, повтор хендла
-  при живых `master` + `u1` + `u2`, два владельца, вставка и правка состава и
-  квитанции после создания, правка или отзыв на чужую сдачу, два отзыва одной сдачи,
-  смена типа и номера, UPDATE любой неизменяемой таблицы, неизвестное значение CHECK);
-  контракт байтов — `blob_is_referenced` против `pg_constraint`, повторная проверка
-  ссылок перед удалением, возврат отклонённого черновика с байтами на месте и после
-  удаления, скачивание с черновика
-  Я.Диска и с веб-загрузки до объекта; транзакция приёмки под гонкой (один ключ
-  идемпотентности — один объект и номер, разные ключи — отказ по группе, откат не
-  тратит номер, без `legacy_reserved_at` номер не выдаётся); журнал (триггер на каждой
-  таблице, запись без контекста отклоняется, у UPDATE только изменённые ключи,
-  проваленная транзакция не оставляет успешной записи, секреты не попадают ни в журнал, ни в
-  `idempotency_keys`); захват
-  работ и истёкшие поколения, вставка работы в одной транзакции с доменной записью,
-  восстановление по истёкшей аренде; части заказа (только видео при заказе видео+фото — не сдан, 1 из 20
-  фото — не сдан, сериализация сдачи, отзыва, правки и закрытия); запрет OnlyFans при
-  отмеченном и пустом флаге — при создании плана, замене состава и вставке монтажа, гонка
-  галочки и плана; Hub A→B→A —
-  три наблюдения, стена + FYP одного поста — два размещения, `manual_reject` никогда не
-  `exact`; обрывы файловых операций до и после физического шага; bootstrap дважды;
-  восстановление из точки «только БД» и полной.
+- Неизменяемые колонки держит `forbid_change(cols)`, таблицы «только вставка» — `forbid_update_delete()` и `REVOKE
+  UPDATE, DELETE` у прикладной роли: версии, составы, квитанции, сдачи, улики, наблюдения Hub, вызовы ключом хаба,
+  журнал. Полный список охран перечисляет `packages/db/src/structure.test.ts`.
+- Там же — структурные правила по `pg_catalog`, верные и для будущих таблиц: `model_id` в ключе и во всех доменных
+  связях, отрицательный тест на каждый составной FK (`23503`), триггер журнала на каждой изменяемой таблице.
+- Правила схемы §4 с поправками, гонки (приёмка, сдача и закрытие заказа, галочка второго человека и план), захват работ
+  и обрывы файловых операций проверяют `packages/db/src/*.test.ts` и тесты `apps/server` на PostgreSQL 18 под прикладной
+  ролью. Контракт байтов: `blob_is_referenced` сверяется с `pg_constraint`.
 
 ### 9.5. Этапы и файлы миграций
 
-Правило: таблица появляется с этапом PLAN, чей код её впервые пишет. Каждый
-закоммиченный префикс валиден и держит все связи, которые его код может использовать;
-поздние файлы добавляют колонки и FK в ядро (nullable, без перезаписи данных). Номер файла
-— по порядку слияния, имя — по содержанию; ниже ожидаемый порядок (4в ждёт только 2б и
-может встать раньше).
+Правило: таблица появляется с этапом, чей код её впервые пишет. Каждый закоммиченный префикс валиден и держит все
+связи, которые его код может использовать; поздние файлы добавляют колонки и FK (nullable, без перезаписи данных).
+Номер файла — по порядку слияния, имя — по содержанию; что и зачем добавил файл — в его заголовке. Этап 1 —
+`0001_foundation` (13 таблиц), этап 2 — `0002`–`0004` (заказы здесь, потому что приёмка привязывает CUS к заказу), этап
+3 — `0005`, план — `0006`, промо — `0007`, зеркало Hub — `0008`.
 
-| Этап | Файлы | Таблицы |
-|---|---|---|
-| 1 | `0001_foundation` | `models`, `accounts`, `surfaces`, `promo_channels`, `principals`, `principal_grants`, `sessions`, `api_tokens`, `id_counters`, `policy_settings`, `work_operations`, `idempotency_keys`, `action_log` (13) + `schema_migrations`, права ролей `contentops_migrate` и `contentops_app` (только GRANT и REVOKE: роли с паролями из `.env` создаёт скрипт хоста, `CREATE ROLE` в миграции упал бы при втором прогоне в том же кластере), функции, `pg_trgm` |
-| 2 (2а: `0002`, `0003`; 2в: `0004`) | `0002_bytes_sources`, `0003_catalog`, `0004_orders` (`blobs` раньше `asset_versions`) | `pipeline_versions`, `content_items`, `assets`, `asset_versions`, `item_memberships`, `asset_manifests`, `asset_manifest_entries`, `aliases`, `provenance`, `tags`, `item_tags`, `annotation_fields`, `chronology_entries`, `platform_texts`, `blobs`, `blob_probes`, `blob_phashes`, `master_checks`, `storage_operations`, `rendition_generations`, `rendition_artifacts`, `sources`, `source_objects`, `source_paths`, `source_revisions`, `inbox_groups`, `inbox_drafts`, `inbox_draft_candidates`, `web_uploads`, `review_cases`, `download_receipts`, `download_receipt_entries`, `custom_orders`, `custom_order_messages`, `custom_order_deliveries`, `custom_order_revisions` (36; заказы здесь, потому что приёмка привязывает CUS к заказу) |
-| 3 | `0005_legacy_placements` | `legacy_claims`, `legacy_number_claims`, `placements`, `placement_assets`, `placement_evidence` (5) |
-| 4 (4а) | `0006_plan` | `ppv_releases`, `posting_plan_rows` с полями публикации (2) |
-| 4 (4в) | `0007_promo` | `contractors`, `promo_deliveries` (2) |
-| 5 | `0008_hub` | `hub_sync_state`, `hub_observations`, `hub_posts`, `hub_post_attachments`, `hub_raw_media`, `hub_vault_albums`, `hub_vault_media` (7); FK `placement_evidence.hub_observation_id` |
-| 5б | `0009_publications` | таблиц нет: связь строки плана с публикацией Hub — колонки `posting_plan_rows` (схема §3.5), функции `is_publication_post/album`, поток `publications` в `hub_sync_state` |
-| 5 | `0010_hub_matching` | таблиц нет: `placements.surface_source` дополнен `hub_hint` (схема §9.6) |
-| после 3 (03.11.2026) | `0012_inbox_reads` | таблиц нет: индекс последней работы забора ревизии для «Приехало» (SPEC §12.0); номера поздних файлов ниже сдвигаются |
-| после 3 (03.11.2026) | `0013_inbox_promo` | таблиц нет: канал и подборка промо-группы «Приехало» (`inbox_groups.proposed_channel_id`, `proposed_collection_id`) |
-| после 3 (05.11.2026) | `0016_video_prints` | `video_prints` (1): отпечатки роликов; кандидат `similar_video`, ◆ `video_copy`, работа `video_print` (SPEC §6.2) |
-| 8 (8а, 07.11.2026) | `0017_annotation` | `annotation_runs`, `annotation_suggestions` (2); nullable-ссылки и FK на запуски из полей, хронологии и текстов |
-| после 8а (11.11.2026) | `0018_custom_copies` | таблиц нет: вид `custom_copy` в `review_cases` — «Копии кастомов» (SPEC §6.2) |
-| 5б (11.11.2026) | `0019_week_approval` | таблиц нет: «Утвердить неделю» — `posting_plan_rows.approved_at/by/version` (схема §3.5, SPEC §7) |
-| после 5б (12.11.2026) | `0020_hub_signin` | таблиц нет: «Войти через хаб» — `principals.hub_user_id/hub_login`, `sessions.hub_grant/hub_checked_at` (SPEC §11.1) |
-| после 5б (12.11.2026) | `0021_hub_agent_keys` | `hub_agent_calls` (1): ключ хаба агента — `principals.hub_agent_code`, журнал вызовов (SPEC §11.1) |
-| после 9а (24.11.2026) | `0027_original_copies` | `original_copies` (1): места оригиналов вне ПК и правило «два облака и мастер» (SPEC §9.4) |
-| после 9а (24.11.2026) | `0028_originals_check` | работы `originals_check`, `originals_audit` (общие), `original_copies.unseen_since`: проверка копий байтами и ночная сверка облаков (SPEC §9.4) |
-| после 9а (24.11.2026) | `0029_originals_copy` | работа `originals_copy` (общая): копии оригиналов пишет ContentOps — MEGA, архив Я.Диска и веб-загрузки в Dropbox модели (SPEC §9.4) |
-| после 9а (24.11.2026) | `0030_originals_free` | работа `originals_free` (общая): диск ВМ освобождает сама система — веб-загрузки до двух проверенных копий держатся все, вход незавершённой работы держит байты (`blob_is_referenced`, индекс `work_operations_input_unfinished`) (SPEC §9.1, §9.4) |
-| после 9а (15.12.2026) | `0032_inbox_markup` | таблиц нет: разметка агента у группы «Приехало» (`inbox_groups.markup`, `markup_drafts`, `markup_by`, `markup_at`; SPEC §6.1) |
-| 9б (бэкап только на сервере, решение 12.09.2026) | `0011_backup` | `backup_checkpoints` (1); `blobs.backed_up_at` и индекс очереди бэкапа |
+`0001_foundation` раздаёт права ролям `contentops_migrate` и `contentops_app` (только GRANT и REVOKE): роли с паролями
+из `.env` создаёт скрипт хоста, `CREATE ROLE` в миграции упал бы при втором прогоне в том же кластере.
 
-Перенос ИИ на этап 8 принят владельцем 12.09.2026 (SPEC §8.3). Всего
-69 таблиц: 13 + 36 + 5 + 2 + 2 + 7 + 1 + 2 + 1. На этапе 2 `annotation_fields`,
-`chronology_entries` и `platform_texts` обслуживают импорт и ручной ввод; сведения
-об источнике и авторе, версии и подтверждения сохраняются сразу.
-`annotation_fields.suggested_by_run_id`, `chronology_entries.run_id` и
-`platform_texts.run_id` вместе с FK добавляет только `0017_annotation`; ранние
-миграции и прикладной код не ссылаются на отсутствующие таблицы ИИ. Поздняя миграция
-оставляет эти ссылки пустыми у прежних записей, не меняет значения, версии,
-подтверждения и происхождение и проверяется на заполненном каталоге этапа 7.
+ИИ — поздняя миграция (`0017_annotation`, решение владельца 12.09.2026, §8.3): до неё `annotation_fields`,
+`chronology_entries` и `platform_texts` обслуживают импорт и ручной ввод; ссылки на запуски у прежних записей остаются
+пустыми, значения, версии и подтверждения она не меняет.
 
-Этап 1 также ставит весь тестовый каркас (схема §9.4) и команду `bootstrap` (модель,
-аккаунты, поверхности, каналы промо, общий словарь тегов, счётчики, первый владелец — из
-конфигурации, идемпотентно; без сидов порогов). Раннер: advisory lock на
-отдельном соединении, `schema_migrations (version, name, checksum, applied_at,
-applied_by)`, файл = одна транзакция вместе с записью версии, несовпадение суммы
-останавливает запуск; до заморозки файлы правятся на месте, а база создаётся заново:
-Testcontainers одноразовые, стенд — `docker compose down -v`; команды сброса в продукте нет
-(тег живёт в git, настоящую базу по нему не отличить);
-заморозка — тег `schema-freeze` в первый день этапа 3
-(решение владельца 30.09.2026): с него база в ВМ на winpc настоящая;
-после — только новые файлы вперёд, откат = исправляющая миграция; восстановление из
-точки — только на сервере (на winpc бэкапа нет, SPEC §12.3). Место: этот репо, `packages/db/migrations`, `packages/db/src/values.ts`
-(все списки значений), зеркало Drizzle и золотой `schema.sql` — оба порождаются из
-миграций одним шагом (зеркало — `drizzle-kit pull`), руками не правятся.
+Команда `bootstrap` заводит модель, аккаунты, поверхности, каналы промо, общий словарь тегов, счётчики и первого
+владельца — из конфигурации, идемпотентно; без сидов порогов. Раннер: advisory lock на отдельном соединении,
+`schema_migrations`, файл = одна транзакция вместе с записью версии, несовпадение контрольной суммы останавливает
+запуск. Заморозка — тег `schema-freeze` в первый день этапа 3 (решение владельца 30.09.2026): с него база в ВМ на winpc
+настоящая; после — только новые файлы вперёд, откат = исправляющая миграция; восстановление из точки — только на
+сервере (на winpc бэкапа нет, §12.3). Списки значений — `packages/db/src/values.ts`; зеркало Drizzle и золотой
+`schema.sql` порождаются из миграций одним шагом, руками не правятся.
 
 ### 9.6. Дополнение по сверке с Hub (блокер 4, 11.09.2026)
 
 Итог второй арены того же дня (та же пара планировщиков, четыре раунда, оба «да»).
 Норма — SPEC §7 «Правила сопоставления» и §8.1; здесь — уровень колонок.
 
-- **`hub_post_attachments`**: ключ `(model_id, post_id, attachment_index, member_index,
-  role)` UNIQUE NULLS NOT DISTINCT (пачки разворачиваются в участников, у превью своя
-  роль; прежний ключ по позиции их не вмещал) плюс стабильный ключ строки Hub; `role`
-  (`main | offer_preview | bundle_preview`); `link_state` — семь живых значений Hub
-  (`resolved | attachment_ref_missing | media_ref_missing | bundle_members_missing |
-  preview_unresolved | file_metadata_missing | non_media_attachment`) в `values.ts`;
-  колонки совпадения (пересобираемая проекция): `matched_asset_id?`,
-  `matched_version_id?` с составным FK `(model_id, matched_asset_id,
-  matched_version_id) → asset_versions (model_id, asset_id, id)`, `receipt_entry_id?`
-  с составным FK `(model_id, matched_version_id, receipt_entry_id) →
-  download_receipt_entries (model_id, asset_version_id, id)` и CHECK «квитанция только с
-  версией» (вместе они заменяют простой FK `receipt_entry_id`; 30.10.2026), `match_strength text` CHECK по списку
-  `placement_assets.match_strength`, `matched_at?`. Точное совпадение файла без
-  установленной поверхности живёт здесь; размещение создаётся, когда поверхность
-  установлена (по Hub — SPEC §7 «Поверхность», отметка КМ на строке плана, очередь).
+- **`hub_post_attachments`**: ключ — место во вложениях поста и роль (пачки разворачиваются в участников, у превью
+  своя роль; ключ по одной позиции их не вмещал) плюс стабильный ключ строки Hub. Колонки совпадения — пересобираемая
+  проекция: версия, выданный файл (квитанция только с версией), сила. Точное совпадение файла без установленной
+  поверхности живёт здесь; размещение создаётся, когда поверхность установлена (по Hub — SPEC §7 «Поверхность»,
+  отметка КМ на строке плана, очередь).
 - **`placements`**: `surface_source text` (`hub | km_mark | km | plan`) — откуда
   поверхность; строки с неподтверждённой поверхностью не участвуют в расчёте норм по
   поверхностям.
@@ -1945,24 +1273,15 @@ Testcontainers одноразовые, стенд — `docker compose down -v`; 
 
 ### 9.8. Дополнение по облачной разметке (блокер 7, 11–12.09.2026)
 
-Четвёртая тема аренды того же дня; норма — SPEC §8.3 и §12.0.
-Подключение, замеры и таблицы запусков и предложений перенесены на этап 8 PLAN
-решением владельца 12.09.2026; ранние поля и миграции — схема §9.5.
+Норма — SPEC §8.3 и §12.0.
 
-- **`annotation_runs`** (как сделано в `0017_annotation`, 07.11.2026): `stage` (`observe |
-  aggregate | texts`), `state` (`queued | running | succeeded | partial | refused | failed |
-  cancelled | blocked`), `parent_run_id?`, `attempt`, `route_position`, `probe`, `route`,
-  `billing_scope`, `withheld_count`, резерв и фактическая стоимость, хэш и размер отправленного,
-  ID запроса поставщика, отметка отправки, флаг «исход неизвестен». UNIQUE по цели,
-  `input_sha256` (байты медиа — происхождение), `config_digest` и попытке. В `config_digest`
-  входят стадия, поставщик и модель, усилие, промпт и схема ответа, маршрут, замер или нет,
-  очищенные входы стадии, отправленные кадры по ID артефактов и зависимый запуск
-  (наблюдения, описание КМ): изменённое описание или кадры — новый запуск, старые предложения и
-  отказы не переиспользуются. Отдельных `consent_setting_id` и `frame_manifest_digest` нет:
-  манифест кадров входит в `config_digest`, ссылки на кадры лежат в `params`, согласие
-  проверяется перед каждым запросом.
-  `raw_response` — очищенный диагностический конверт (статус, причина остановки, модель), не
-  эхо входа.
+- **`annotation_runs`** (`0017_annotation`, 07.11.2026): один запуск — цель, вход (`input_sha256`: байты медиа —
+  происхождение), `config_digest` и попытка. В `config_digest` входят стадия, поставщик и модель, усилие, промпт и
+  схема ответа, маршрут, замер или нет, очищенные входы стадии, отправленные кадры по ID артефактов и зависимый запуск
+  (наблюдения, описание КМ): изменённое описание или кадры — новый запуск, старые предложения и отказы не
+  переиспользуются. Отдельных `consent_setting_id` и `frame_manifest_digest` нет: манифест кадров входит в
+  `config_digest`, ссылки на кадры лежат в `params`, согласие проверяется перед каждым запросом. `raw_response` —
+  очищенный диагностический конверт (статус, причина остановки, модель), не эхо входа.
 - **`annotation_suggestions`** — значение или причина отказа (ровно одно), `applied_at` и
   `applied_value_version`; отклонения предложения отдельной отметкой нет: КМ правит или
   очищает поле, правка подтверждает его. **`annotation_fields`**, **`chronology_entries`**,
@@ -1983,9 +1302,7 @@ Testcontainers одноразовые, стенд — `docker compose down -v`; 
   — доля поставщика в окне; `annotation.resumed.<поставщик>` — «Включить» после остановки.
   Размыкатель (доля отказов ≥ 20 % на 30 объектах типа) и остановка по непринятому ключу
   считаются по запускам после последнего «Включить»; новые маршруты выключены.
-- Кадры — из прохода декодирования приёмки под `derived/gen/<generation_id>/frames/`,
-  не вытесняются; до этапа 8 создаются без вызовов моделей и работ `annotate`;
-  новых таблиц нет.
+- Кадры — из прохода декодирования приёмки под `derived/gen/<generation_id>/frames/`, не вытесняются.
 
 ### 9.9. Кто что решил
 
