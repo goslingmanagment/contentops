@@ -10,7 +10,7 @@
 #   deps        base + compilers: installs the workspace and compiles sharp against the
 #               system libvips (sharp's prebuilt binaries cannot read HEIC)
 #   media-test  deps + the HEIC encoder used only to generate test fixtures; runs the
-#               @contentops/media tests (CI job `media`)
+#               `*.media.test.ts` of @contentops/media (CI job `media`)
 #   build       deps + sources: server bundle, interface, production node_modules
 #   app         the image of web, migrate and the three workers (docker-compose.yml)
 #   proxy       nginx with the built interface (docker-compose.yml)

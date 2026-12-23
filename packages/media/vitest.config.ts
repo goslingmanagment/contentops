@@ -3,8 +3,8 @@ import { defineConfig } from 'vitest/config'
 /**
  * Media tests (`*.media.test.ts`) need the pinned FFmpeg, SVT-AV1, libvips/libheif and
  * heif-enc, so they run in the product image (CI job `media`, Dockerfile `media-test`, which
- * sets CONTENTOPS_MEDIA_TOOLS=1). Elsewhere — `pnpm check` on the runner, a laptop — only
- * the pure tests run.
+ * sets CONTENTOPS_MEDIA_TOOLS=1), and only they: the pure tests run in `pnpm check` on the
+ * runner and on a laptop, where the media tests are left out.
  */
 const withTools = process.env.CONTENTOPS_MEDIA_TOOLS === '1'
 if (!withTools) {
@@ -13,7 +13,7 @@ if (!withTools) {
 
 export default defineConfig({
   test: {
-    include: ['src/**/*.test.ts'],
+    include: [withTools ? 'src/**/*.media.test.ts' : 'src/**/*.test.ts'],
     exclude: withTools ? [] : ['src/**/*.media.test.ts'],
     globalSetup: withTools ? ['src/testing/global-setup.ts'] : [],
     testTimeout: withTools ? 240_000 : 5_000,
