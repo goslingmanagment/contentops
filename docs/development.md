@@ -41,6 +41,7 @@
 - Сквозные сценарии — `apps/e2e` (Playwright): базу, воркеры и сборку интерфейса поднимают сами, все интеграции
   выключены. Локально — один сценарий, нужны Docker и FFmpeg:
   `pnpm --filter @contentops/web build && pnpm --filter @contentops/e2e e2e src/specs/<имя>.spec.ts`.
+  В CI идут на `main`, а не на PR; на своей ветке — `gh workflow run check.yml --ref <ветка>`.
 - Отзывчивость экранов — `pnpm perf:stack`, затем `pnpm perf`; пороги — `SPEC.md` §12.0.
 
 ## Миграция
