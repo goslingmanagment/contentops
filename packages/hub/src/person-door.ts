@@ -27,9 +27,9 @@ import {
 /**
  * Hub's person's door (Hub `services/person-door.ts`, package C3): ContentOps acts in Hub AS THE
  * SIGNED-IN PERSON — its sign-in key (`signin:contentops`) and the person's live grant — so Hub's
- * rights and the test realm's wall are the person's own, never ContentOps' key's. A grant that is
- * over answers 401 (`grant_inactive`): ContentOps ends its own session. One client for every row of the
- * door: «Съёмка»'s (C3) and «Публикации»'s and «Статистика»'s (C2).
+ * rights are the person's own, never ContentOps' key's. A grant that is over answers 401
+ * (`grant_inactive`): ContentOps ends its own session. One client for every row of the door:
+ * «Съёмка»'s (C3) and «Публикации»'s and «Статистика»'s (C2).
  */
 
 export interface PersonDoorOptions {
@@ -230,7 +230,7 @@ export interface PublicationListQuery {
 }
 
 export interface PersonDoor {
-  /** The open custom orders of the person's shooting (their scope and realm, by Hub). */
+  /** The open custom orders of the person's shooting (their scope, by Hub). */
   customOrders(grant: string, signal?: AbortSignal): Promise<HubCustomOrderList>
   /** A shooting step as the person; Hub refuses whoever does not lead it (409 `not_allowed`). */
   customOrderStep(

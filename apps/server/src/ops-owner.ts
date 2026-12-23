@@ -18,6 +18,7 @@ import {
 import { HUB_AGENT_CODE } from '@contentops/hub'
 import { hash } from '@node-rs/argon2'
 import { sql } from 'drizzle-orm'
+import { closeHubPerson } from './auth/hub-people'
 import {
   newSecret,
   sha256,
@@ -346,6 +347,41 @@ export async function opsGrant(
       models: now,
       added: granted.map((row) => row.code),
     }
+  })
+}
+
+export interface OpsCloseHubPersonResult {
+  login: string
+  id: string
+  name: string
+  /** `false` — the access was closed already: nothing is written. */
+  closed_now: boolean
+}
+
+/**
+ * `ops.js close-hub-person <login>` — closes a person of Hub's registry whom Hub no longer has. Hub's
+ * word reaches ContentOps only by their sign-in or the check of their live session, and «Люди и
+ * доступ» leaves such a person to the registry: one who never comes again stays open. The row stays,
+ * the journal names it; a person Hub gives access to is opened again by their next sign-in.
+ */
+export async function opsCloseHubPerson(
+  db: Db,
+  input: { login: string },
+): Promise<OpsCloseHubPersonResult> {
+  const login = input.login.trim().toLowerCase()
+  if (!login) throw new Error('close-hub-person needs a login')
+  return withActorTx(db, context('auth.hubPersonClosed'), async (tx) => {
+    const { rows: found } = await tx.execute<{ id: string; name: string; from_hub: boolean }>(sql`
+      SELECT id, display_name AS name, hub_person_code IS NOT NULL AS from_hub FROM principals
+       WHERE kind = 'human' AND login = ${login}
+       FOR UPDATE`)
+    const person = found[0]
+    if (!person) throw new Error(`no person ${login}`)
+    if (!person.from_hub) {
+      throw new Error(`${login} is not a person of Hub's registry: «Люди и доступ» closes them`)
+    }
+    const closed = await closeHubPerson(tx, person.id, 'в Hub этого человека больше нет')
+    return { login, id: person.id, name: person.name, closed_now: closed }
   })
 }
 

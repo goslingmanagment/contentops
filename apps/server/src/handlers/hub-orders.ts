@@ -31,7 +31,6 @@ export function hubOrderHandlers({
   command,
   secrets,
   personDoor,
-  hubModelMap,
   hubOrdersClient,
 }: Services): HandlerRegistry {
   // A registry built without services (the route tests) has no secrets: nothing configured.
@@ -40,8 +39,8 @@ export function hubOrderHandlers({
 
   /**
    * The screen's context: a person signed in over Hub's grant reads their own orders through the door
-   * (fresh, their realm) and is offered steps; an own account with no grant reads the last background
-   * read and the words instead of the steps (package C3).
+   * (fresh) and is offered steps; an own account with no grant reads the last background read and the
+   * words instead of the steps (package C3).
    */
   async function context(
     q: Queryable,
@@ -53,9 +52,7 @@ export function hubOrderHandlers({
     const [view] = await modelViews(q, [model.code])
     const grant = await grantOf(q, actor)
     const read =
-      options.fresh === false
-        ? null
-        : await personRead(db, personDoor ?? null, model, grant, hubModelMap ?? {})
+      options.fresh === false ? null : await personRead(db, personDoor ?? null, model, grant)
     return {
       model: { ...model, genitive: view?.name_genitive ?? model.name },
       role: actor.role,

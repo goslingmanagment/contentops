@@ -15,8 +15,7 @@ import { genderOfName } from '../handlers/people'
  * - the owner → as before (`HUB_SIGNIN_OWNER`), only the switcher's products follow Hub;
  * - anyone else, or a person Hub has closed (left) → no access: the person made from Hub is closed.
  *
- * Hub's model slugs are ContentOps' model codes, except where `HUB_MODEL_MAP` says otherwise: Hub's
- * test model maps to `smoke`, so a test person never sees a real model.
+ * Hub's model slugs are ContentOps' model codes.
  */
 
 /** What ContentOps gives a Hub person; null — nothing. */
@@ -26,25 +25,10 @@ export interface HubPersonPlan {
   models: string[]
 }
 
-/** `test=smoke,lora=lora` → `{ test: 'smoke', lora: 'lora' }`; slugs and codes in lower case. */
-export function parseModelMap(raw: string | undefined): Record<string, string> {
-  const map: Record<string, string> = {}
-  for (const pair of (raw ?? '').split(',')) {
-    const [from, to] = pair.split('=').map((part) => part.trim().toLowerCase())
-    if (from && to) map[from] = to
-  }
-  return map
-}
-
 /** The role and the models Hub's answer gives a person here, before the models are checked. */
-export function planOf(
-  person: HubPerson | null | undefined,
-  modelMap: Record<string, string>,
-): HubPersonPlan | null {
+export function planOf(person: HubPerson | null | undefined): HubPersonPlan | null {
   if (!person || person.state === 'left') return null
-  const codes = (slugs: readonly string[]) => [
-    ...new Set(slugs.map((slug) => modelMap[slug.toLowerCase()] ?? slug.toLowerCase())),
-  ]
+  const codes = (slugs: readonly string[]) => [...new Set(slugs.map((slug) => slug.toLowerCase()))]
   if (person.role === 'content_manager') return { role: 'manager', models: codes(person.models) }
   if (person.customsModels.length > 0)
     return { role: 'customs', models: codes(person.customsModels) }
@@ -129,8 +113,6 @@ export interface HubPersonInput {
   hubUserId: number
   hubLogin: string
   person: HubPerson | null | undefined
-  /** `HUB_MODEL_MAP`. */
-  modelMap: Record<string, string>
 }
 
 /**
@@ -163,7 +145,7 @@ export async function applyHubPerson(
     }
     return bringUp(tx, row, input)
   }
-  const plan = planOf(person, input.modelMap)
+  const plan = planOf(person)
   if (!person || !plan) return null
   const models = await liveModels(tx, plan.models)
   if (models.length === 0) return null
@@ -232,7 +214,7 @@ async function bringUp(
   row: PrincipalRow,
   input: HubPersonInput,
 ): Promise<PrincipalRow | null> {
-  const plan = planOf(input.person, input.modelMap)
+  const plan = planOf(input.person)
   const models = plan ? await liveModels(tx, plan.models) : []
   if (!plan || !input.person || models.length === 0) {
     if (row.disabled_at !== null) return null

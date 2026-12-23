@@ -63,8 +63,6 @@ export interface HubSigninSetup {
   origin: string
   /** The ContentOps owner whom the hub's owner signs in as (`HUB_SIGNIN_OWNER`). */
   ownerLogin: string | null
-  /** Hub's model slug → ContentOps' model code where they differ (`HUB_MODEL_MAP`: `test=smoke`). */
-  modelMap?: Record<string, string>
   /** Clock of the re-check; tests move it. */
   now?: () => number
 }
@@ -354,7 +352,6 @@ export function createHubSigninService(db: Db, setup: HubSigninSetup): HubSignin
                 hubUserId: answer.user.id,
                 hubLogin: answer.user.username,
                 person,
-                modelMap: setup.modelMap ?? {},
               },
             ),
         )
@@ -467,7 +464,6 @@ export async function openHubSession(
           hubUserId: user.id,
           hubLogin: user.username,
           person: person.person,
-          modelMap: setup.modelMap ?? {},
         })
         if (applied === null) {
           row = row ? { ...row, disabled_at: row.disabled_at ?? 'closed by Hub' } : undefined

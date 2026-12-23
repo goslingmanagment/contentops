@@ -10,9 +10,9 @@ import { modelMapping, modelOfOrder } from './work'
 /**
  * «Съёмка» AS THE SIGNED-IN PERSON (products plan §2.4, §4.5, package C3): the list and the steps of
  * the content side go through Hub's person's door with the person's live grant (their session's
- * `hub_grant`), never with ContentOps' agent key, so Hub's rights and the test realm's wall are the
- * person's own. The worker's periodic read with the agent key stays for what it serves in the
- * background («Приехало», the placements) and for a person with no grant.
+ * `hub_grant`), never with ContentOps' agent key, so Hub's rights are the person's own. The worker's
+ * periodic read with the agent key stays for what it serves in the background («Приехало», the
+ * placements) and for a person with no grant.
  */
 
 /** The person's grant of Hub's registry, from their session; `null` — an own account, an agent. */
@@ -47,25 +47,17 @@ function doorProblem(error: unknown, words: { refused: string }): never {
   throw outcomeUnknown()
 }
 
-/** Hub's slug of a model of ContentOps: the reverse of `HUB_MODEL_MAP` (`smoke` → `test`), else its code. */
-export function hubSlugOf(modelCode: string, modelMap: Readonly<Record<string, string>>): string {
-  const code = modelCode.toLowerCase()
-  return Object.entries(modelMap).find(([, to]) => to === code)?.[0] ?? code
-}
-
 /**
  * The person's own read: their open orders through the door, of this model BY HUB'S ANSWER — an order
- * with a page is this model's when Hub names this model's slug (`HUB_MODEL_MAP` read backwards), never
- * through the accounts' binding (`hub_page_ref`, which a test model's accounts do not carry); an order
- * of no known page as the background read places it (the old order of the import, the chats). `null`
- * — the person reads the last background read (no door, no grant).
+ * with a page is this model's when Hub names this model, never through the accounts' binding
+ * (`hub_page_ref`); an order of no known page as the background read places it (the old order of the
+ * import, the chats). `null` — the person reads the last background read (no door, no grant).
  */
 export async function personRead(
   db: Db,
   door: PersonDoor | null,
   model: ModelScope,
   grant: string | null,
-  modelMap: Readonly<Record<string, string>> = {},
 ): Promise<HubOrderRead | null> {
   if (!door || !grant) return null
   let orders: HubCustomOrder[]
@@ -88,13 +80,12 @@ export async function personRead(
     }
   }
   const mapping = await modelMapping(db)
-  const slug = hubSlugOf(model.code, modelMap)
   const now = new Date().toISOString()
   return {
     read_at: now,
     orders: orders.filter((order) =>
       order.pageLabel !== null
-        ? order.modelSlug?.toLowerCase() === slug
+        ? order.modelSlug?.toLowerCase() === model.code
         : modelOfOrder(order, mapping) === model.id,
     ),
     unassigned: 0,
@@ -155,7 +146,7 @@ export async function sendHubStep(
 
 /**
  * The hub's answer is the order now: it replaces the order in the last background read, in one
- * statement, where that read has it (a test model's background read has none of the person's).
+ * statement, where that read has it.
  */
 export async function storeHubOrder(q: Queryable, model: ModelScope, order: HubCustomOrder) {
   await q.execute(sql`

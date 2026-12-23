@@ -17,7 +17,7 @@ import { call, OWNER, type TestServer, testServer } from './testing/server'
 /**
  * People come from Hub (products plan §4.1): a content manager and a person who leads customs are made
  * from Hub's answer, follow it at every re-check and are closed when Hub closes them; anyone Hub does
- * not name gets nothing; Hub's test model is another model here by one setting.
+ * not name gets nothing.
  */
 
 const PUBLIC = 'contentops.example.test'
@@ -97,7 +97,6 @@ beforeAll(async () => {
       hub,
       origin: `https://${PUBLIC}`,
       ownerLogin: OWNER.login,
-      modelMap: { test: 'ari' },
       now: () => clock,
     },
   })
@@ -225,11 +224,11 @@ describe('a person from Hub', () => {
     )
   })
 
-  it("Hub's test model is another model here: a test person never sees a real one", async () => {
-    hub.people.set(106, person('t-km', { displayName: 'Тест: КМ', models: ['test'] }))
+  it("Hub's models are the models here: any case, each once, one ContentOps does not have is no right", async () => {
+    hub.people.set(106, person('nora', { displayName: 'Нора', models: ['Ari', 'ari', 'mia'] }))
     const { session = '' } = await throughHub({
       id: 106,
-      username: 't-km',
+      username: 'nora',
       role: 'content_manager',
     })
     expect((await me(session)).json().models).toEqual(['ari'])
@@ -307,29 +306,27 @@ describe('a person from Hub', () => {
   })
 
   it('«Ждут вас» cuts by Hub’s model, not by the pages bound here', async () => {
-    hub.people.set(110, person('t-km2', { displayName: 'Тест: КМ', models: ['test'] }))
+    hub.people.set(110, person('dina', { displayName: 'Дина', models: ['ari'] }))
     hub.waits.set(110, [
       {
         id: 2,
         kind: 'content.week_approve',
-        title: 'Неделя тестовой страницы',
+        title: 'Неделя Ари',
         link: '/matters',
-        pageLabels: ['test-1'],
-        models: ['test'],
+        pageLabels: ['ari-1'],
+        models: ['ari'],
         openedAt: new Date(),
       },
     ])
     const { session = '' } = await throughHub({
       id: 110,
-      username: 't-km2',
+      username: 'dina',
       role: 'content_manager',
     })
     const waiting = (
       await call(server.app, { method: 'GET', url: '/api/v1/ari/waiting', as: session })
     ).json()
-    expect(waiting.matters.map((matter: { title: string }) => matter.title)).toEqual([
-      'Неделя тестовой страницы',
-    ])
+    expect(waiting.matters.map((matter: { title: string }) => matter.title)).toEqual(['Неделя Ари'])
   })
   it('opens ContentOps’ own screen for a matter about its things, and hides one of a product she has not', async () => {
     hub.people.set(111, person('rita', { displayName: 'Рита' }))

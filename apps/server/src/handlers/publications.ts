@@ -39,9 +39,8 @@ import type { Services } from '../services'
  * «Публикации» (products plan §2.4, package C2): ContentOps' own screen over Hub's publications. Read AS THE
  * SIGNED-IN PERSON through Hub's person's door with the person's grant (their session's `hub_grant`), so Hub alone
  * decides what they see: the owner every page, a content manager the pages of her models. The screen is a model's: it
- * asks Hub FOR THE MODEL by Hub's slug (the reverse of `HUB_MODEL_MAP`) and takes the pages, posts and schedules as
- * Hub cuts them — never through `accounts.hub_page_ref`, which the test model binds to nothing on purpose (its
- * background jobs never ask Hub for a test page). A page bound here lends its name; one that is not shows Hub's.
+ * asks Hub FOR THE MODEL by its code and takes the pages, posts and schedules as Hub cuts them — never through
+ * `accounts.hub_page_ref`. A page bound here lends its name; one that is not shows Hub's.
  * ContentOps adds the plan's row a post was prepared from and keeps nothing of Hub's answer.
  */
 
@@ -68,14 +67,6 @@ export function windowOf(window: PublicationWindow, now: Date): { from?: string;
     case 'all':
       return {}
   }
-}
-
-/** Hub's slug of a model here (the reverse of `HUB_MODEL_MAP`; the same code where it is not named). */
-export function hubSlugOf(
-  modelMap: Readonly<Record<string, string>> | undefined,
-  model: Pick<ModelScope, 'code'>,
-): string {
-  return Object.entries(modelMap ?? {}).find(([, code]) => code === model.code)?.[0] ?? model.code
 }
 
 /** The model's pages bound to Hub pages here, for their names only: Hub's answer decides what is shown. */
@@ -286,7 +277,6 @@ export function targetsOf(
 
 export function publicationsHandlers(services: Services): HandlerRegistry {
   const { db } = services
-  const slugOf = (model: ModelScope) => hubSlugOf(services.hubSignin?.setup.modelMap, model)
   type Ctx = Parameters<typeof requireActor>[0]
 
   /** The person's door and grant for an action; without a grant nothing is done. */
@@ -308,7 +298,7 @@ export function publicationsHandlers(services: Services): HandlerRegistry {
     const model = modelOf(ctx.model)
     const [detail, settings] = await Promise.all([
       door.publicationGet(grant, id),
-      door.publicationSettings(grant, slugOf(model)),
+      door.publicationSettings(grant, model.code),
     ]).catch((error: unknown) => readProblem(error))
     if (!settings.pages.some((page) => page.pageLabel === detail.publication.pageLabel)) {
       throw new ApiProblem('not_found', 'Такой публикации нет')
@@ -318,7 +308,7 @@ export function publicationsHandlers(services: Services): HandlerRegistry {
 
   async function pageOfModel(ctx: Ctx, door: PersonDoor, grant: string, page: string) {
     const settings = await door
-      .publicationSettings(grant, slugOf(modelOf(ctx.model)))
+      .publicationSettings(grant, modelOf(ctx.model).code)
       .catch((error: unknown) => readProblem(error))
     const found = settings.pages.find((one) => one.pageLabel === page)
     if (!found) throw new ApiProblem('not_found', 'Такой страницы нет')
@@ -471,12 +461,11 @@ export function publicationsHandlers(services: Services): HandlerRegistry {
         if (person.state !== 'ok') return empty(person.state)
         const names = await boundNames(db, model)
         const accountOf = new Map([...names].map(([hubPage, bound]) => [hubPage, bound.code]))
-        const slug = slugOf(model)
         try {
           // The model's pages as Hub cuts them for the person: a page asked for must be one of them.
           const [settings, queues] = await Promise.all([
-            person.door.publicationSettings(person.grant, slug),
-            person.door.publicationQueues(person.grant, slug),
+            person.door.publicationSettings(person.grant, model.code),
+            person.door.publicationQueues(person.grant, model.code),
           ])
           // «Нужен вход в Fansly» is the owner's to see (Hub refuses it to anyone else).
           const login =
@@ -488,7 +477,7 @@ export function publicationsHandlers(services: Services): HandlerRegistry {
           const bounds = windowOf(query.window, now)
           const base = {
             ...(page ? { pageLabel: page } : {}),
-            modelSlug: slug,
+            modelSlug: model.code,
             ...bounds,
             limit: LIST_LIMIT,
           }
@@ -578,7 +567,7 @@ export function publicationsHandlers(services: Services): HandlerRegistry {
         try {
           const [detail, settings] = await Promise.all([
             person.door.publicationGet(person.grant, id),
-            person.door.publicationSettings(person.grant, slugOf(model)),
+            person.door.publicationSettings(person.grant, model.code),
           ])
           // A post of another model's page is not this model's: the same 404 as one that is not there.
           if (!settings.pages.some((page) => page.pageLabel === detail.publication.pageLabel)) {
@@ -670,7 +659,7 @@ export function publicationsHandlers(services: Services): HandlerRegistry {
           async () => {
             // Only this model's drafts, as Hub cuts them for the person; another's is «нет такой» without asking Hub.
             const drafts = await door
-              .publicationList(grant, { modelSlug: slugOf(model), status: 'draft', limit: 1000 })
+              .publicationList(grant, { modelSlug: model.code, status: 'draft', limit: 1000 })
               .catch((error: unknown) => readProblem(error))
             const ours = new Set(drafts.map((one) => one.id))
             const held = new Map<number, string>()

@@ -90,9 +90,8 @@ const hubEntryApi = getRouteApi('/hub/$screen')
 
 /**
  * Старые адреса Hub (пакет C2): «Публикации» и «Статистика» Hub — теперь экраны ContentOps. Hub ведёт сюда через вход
- * (`/auth/hub/start?next=/hub/<экран>?model=<модель Hub>&…`): модель Hub переводится в модель здесь (`hub_models`
- * сессии, `HUB_MODEL_MAP`), остальное из адреса едет с ней. Без модели или с чужой — модель, где человек был в
- * прошлый раз (или первая его).
+ * (`/auth/hub/start?next=/hub/<экран>?model=<модель>&…`), остальное из адреса едет с ней. Без модели — та, где
+ * человек был в прошлый раз (или первая его); чужая названа словами (`HubModelMissing`).
  */
 export function HubEntryRedirect() {
   const { screen } = hubEntryApi.useParams()
@@ -101,7 +100,6 @@ export function HubEntryRedirect() {
   if (!session.data) return null
   const target = hubEntryTarget({
     asked: search.model,
-    hubModels: session.data.hub_models,
     models: session.data.models,
     last: readLastSection()?.model ?? null,
   })

@@ -36,8 +36,8 @@ export interface HubOrderContext {
   hubBase: string | null
   now?: Instant
   /**
-   * The person's own read through Hub's person's door (package C3), fresh and of their realm; absent —
-   * the last background read (`hub_order_reads`).
+   * The person's own read through Hub's person's door (package C3), fresh; absent — the last
+   * background read (`hub_order_reads`).
    */
   read?: HubOrderRead
   /**

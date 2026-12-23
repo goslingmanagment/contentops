@@ -30,13 +30,12 @@ import { call, newKey, OWNER, signIn, type TestServer, testServer } from './test
  * «Публикации» AS THE SIGNED-IN PERSON (products plan §2.4, package C2): ContentOps reads Hub's publications only
  * through the person's door with the person's own grant — never with its own key — and shows the model's pages alone.
  * An own account (no grant) is told so in words and Hub is not asked; a refusal, an outage and a grant that is over
- * are each said. The screen asks Hub for the MODEL by Hub's slug (`HUB_MODEL_MAP` reversed), never through a page's
- * binding here: a model whose pages bind nothing and whose slug differs from its code (the test model) shows Hub's
- * pages and posts. Hub, its sign-in and its door are fakes; every name is made up.
+ * are each said. The screen asks Hub for the MODEL by its code, never through a page's binding here: a model whose
+ * pages bind nothing shows Hub's pages and posts. Hub, its sign-in and its door are fakes; every name is made up.
  */
 
 /** Hub's models of its pages. */
-const MODEL_OF: Record<string, string> = { 'lora-1': 'lora', 'zoe-1': 'zoe', 'test-1': 'test' }
+const MODEL_OF: Record<string, string> = { 'lora-1': 'lora', 'zoe-1': 'zoe', 'ari-1': 'ari' }
 const ofModel = (pageLabel: string | null, modelSlug: string | undefined) =>
   modelSlug === undefined || MODEL_OF[pageLabel ?? ''] === modelSlug
 
@@ -148,7 +147,7 @@ class FakeHub implements HubSignin, PersonDoor {
         displayName: found.user.username,
         role: found.user.role,
         state: 'working',
-        models: found.user.username === 'tkm' ? ['test'] : ['lora'],
+        models: found.user.username === 'nora' ? ['ari'] : ['lora'],
         customsModels: [],
         products: ['contentops'],
       },
@@ -222,7 +221,7 @@ class FakeHub implements HubSignin, PersonDoor {
   }
   async publicationSettings(grant: string, modelSlug?: string) {
     const user = this.who(grant)
-    const scope = user.username === 'tkm' ? ['test-1'] : ['lora-1', 'zoe-1']
+    const scope = user.username === 'nora' ? ['ari-1'] : ['lora-1', 'zoe-1']
     return {
       globalEnabled: true,
       pages: scope
@@ -306,7 +305,7 @@ class FakeHub implements HubSignin, PersonDoor {
   }
   /** What Hub's door does with the next «Убрать из расписания» instead of answering (the client's real errors). */
   withdrawFails: HubError | null = null
-  /** Hub's answer to the next «Убрать из расписания» when it is not the test page's refusal. */
+  /** Hub's answer to the next «Убрать из расписания» when it is not a refusal. */
   withdrawAnswer: Array<{
     id: number
     outcome: string
@@ -328,8 +327,8 @@ class FakeHub implements HubSignin, PersonDoor {
       {
         id,
         outcome: 'refused',
-        reason: 'тестовая страница: на площадку не отправляется',
-        words: 'Не убран: тестовая страница: на площадку не отправляется',
+        reason: 'schedule_read_failed:timeout',
+        words: 'Не убран: расписание не прочиталось',
         check: null,
         publication: null,
       },
@@ -494,12 +493,7 @@ const feed = async (as: string) => {
 beforeAll(async () => {
   server = await testServer({
     secrets: { hub: true, hubBaseUrl: 'https://hub.example' },
-    hubSignin: {
-      hub,
-      origin: `https://${PUBLIC}`,
-      ownerLogin: OWNER.login,
-      modelMap: { test: 'ari' },
-    },
+    hubSignin: { hub, origin: `https://${PUBLIC}`, ownerLogin: OWNER.login },
     personDoor: hub,
   })
   await setHubPage(server.db, 'lora-1', 'lora-1')
@@ -537,22 +531,22 @@ describe('«Публикации» as the signed-in person', () => {
     expect(other.statusCode).toBe(404)
   })
 
-  it("asks Hub for the model by Hub's slug: a model whose pages bind nothing shows Hub's pages and posts", async () => {
-    // `ari` here is Hub's `test` (HUB_MODEL_MAP), and its page `ari-1` is bound to no Hub page.
-    hub.publicationsOf.set('tkm', [
-      publication(401, 'test-1'),
-      publication(402, 'test-1', 'published'),
+  it("asks Hub for the model by its code: a model whose pages bind nothing shows Hub's pages and posts", async () => {
+    // The page `ari-1` is bound to no Hub page here.
+    hub.publicationsOf.set('nora', [
+      publication(401, 'ari-1'),
+      publication(402, 'ari-1', 'published'),
     ])
-    const tkm = await throughHub({ id: 601, username: 'tkm', role: 'content_manager' })
+    const nora = await throughHub({ id: 601, username: 'nora', role: 'content_manager' })
     const response = await call(server.app, {
       method: 'GET',
       url: '/api/v1/ari/publications?window=all',
-      as: tkm,
+      as: nora,
     })
     expect(response.statusCode, response.body).toBe(200)
     const read = PublicationsFeedSchema.parse(response.json())
     expect(read.hub).toBe('ok')
-    expect(read.pages).toMatchObject([{ hub_page: 'test-1', account: null, label: 'test-1' }])
+    expect(read.pages).toMatchObject([{ hub_page: 'ari-1', account: null, label: 'ari-1' }])
     expect(read.publications.map((one) => [one.id, one.account])).toEqual([
       [401, null],
       [402, null],
@@ -560,7 +554,7 @@ describe('«Публикации» as the signed-in person', () => {
     const card = await call(server.app, {
       method: 'GET',
       url: '/api/v1/ari/publications/402',
-      as: tkm,
+      as: nora,
     })
     expect(PublicationCardSchema.parse(card.json())).toMatchObject({
       publication: { id: 402, status: 'published' },
@@ -591,7 +585,7 @@ describe('«Публикации» as the signed-in person', () => {
     expect(handed.statusCode).toBe(422)
     expect((await act(313, 'withdraw')).json()).toMatchObject({
       outcome: 'refused',
-      words: 'Не убран: тестовая страница: на площадку не отправляется',
+      words: 'Не убран: расписание не прочиталось',
     })
     // A post of another model is not this model's: nothing is asked of Hub for it.
     const before = hub.actions.length
@@ -848,20 +842,20 @@ describe('the window of «Публикации»', () => {
 })
 
 describe('«Статистика» as the signed-in person', () => {
-  it("reads one Fansly page of the model by Hub's slug, the comments over the same UTC days", async () => {
-    const tkm = await throughHub({ id: 601, username: 'tkm', role: 'content_manager' })
+  it('reads one Fansly page of the model, the comments over the same UTC days', async () => {
+    const nora = await throughHub({ id: 601, username: 'nora', role: 'content_manager' })
     hub.statsAsked.length = 0
     const response = await call(server.app, {
       method: 'GET',
       url: '/api/v1/ari/stats?days=30',
-      as: tkm,
+      as: nora,
     })
     expect(response.statusCode, response.body).toBe(200)
     const read = StatsScreenSchema.parse(response.json())
     expect(read).toMatchObject({
       hub: 'ok',
-      pages: [{ hub_page: 'test-1', label: 'test-1' }],
-      page: 'test-1',
+      pages: [{ hub_page: 'ari-1', label: 'ari-1' }],
+      page: 'ari-1',
       walk: { visited: 3, queued: 4 },
       top_sales_total: 1,
       comments: { state: 'ok', posts: [{ post_ref: '77', comment_count: 5, missing_count: 1 }] },
@@ -870,18 +864,18 @@ describe('«Статистика» as the signed-in person', () => {
     expect(read.media[0]).toMatchObject({ views: 120, for_you_views: 80, watch_pct_sum: 400_000 })
     expect(read.top_sales[0]).toMatchObject({ net_mills: 47_976, gross_mills: 59_970 })
     expect(hub.statsAsked).toEqual([
-      'content test-1 30',
-      'comments test-1 2026-10-16T00:00:00.000Z 2026-11-15T00:00:00.000Z',
+      'content ari-1 30',
+      'comments ari-1 2026-10-16T00:00:00.000Z 2026-11-15T00:00:00.000Z',
     ])
     // A page of another model is not asked: the first page of this model is shown instead.
     hub.statsAsked.length = 0
     const other = await call(server.app, {
       method: 'GET',
       url: '/api/v1/ari/stats?page=lora-1',
-      as: tkm,
+      as: nora,
     })
-    expect(StatsScreenSchema.parse(other.json()).page).toBe('test-1')
-    expect(hub.statsAsked[0]).toBe('content test-1 30')
+    expect(StatsScreenSchema.parse(other.json()).page).toBe('ari-1')
+    expect(hub.statsAsked[0]).toBe('content ari-1 30')
   })
 
   it("opens a media's card on the model's page only", async () => {
@@ -916,18 +910,6 @@ describe('«Статистика» as the signed-in person', () => {
     })
     expect(card.statusCode).toBe(403)
     expect(hub.statsAsked).toEqual([])
-  })
-})
-
-describe("Hub's old addresses", () => {
-  it("the session carries Hub's slugs of the person's models where they differ", async () => {
-    const tkm = await throughHub({ id: 601, username: 'tkm', role: 'content_manager' })
-    const me = await call(server.app, { method: 'GET', url: '/api/v1/admin/me', as: tkm })
-    expect(me.statusCode, me.body).toBe(200)
-    expect(me.json()).toMatchObject({ models: ['ari'], hub_models: { test: 'ari' } })
-    const kira = await throughHub({ id: 501, username: 'kira', role: 'content_manager' })
-    const other = await call(server.app, { method: 'GET', url: '/api/v1/admin/me', as: kira })
-    expect(other.json().hub_models).toEqual({})
   })
 })
 
