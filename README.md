@@ -80,6 +80,7 @@ ContentOps — система учёта и оборота всего конте
 
 ## Справочные материалы
 
+- [Разработка: стенд, поддельные сервисы, тесты, миграции](docs/development.md)
 - [Имена контента — подробные правила и примеры](docs/reference/naming.md)
 - [Старый контент и импорт](docs/reference/legacy-and-import.md)
 - [Инфраструктура](docs/reference/infrastructure.md)
