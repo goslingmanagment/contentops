@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,7 +14,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A change of documents alone skips every job below: no build and no test reads them. Anything
+  # else, a manual run, a force push or a diff that cannot be taken runs them. A push to main is
+  # compared with the commit before it, and only if that commit's own run was green: otherwise a
+  # document pushed after a red or cancelled run would turn main green without its tests.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      # The merge commit of a PR with its first parent, the base.
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+      - name: Documents alone?
+        id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          FORCED: ${{ github.event.forced }}
+        run: |
+          base=
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) base=HEAD^1 ;;
+            push)
+              green=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?head_sha=$BEFORE&branch=main&status=success" --jq .total_count) || green=0
+              if [ "$FORCED" != true ] && [ "$green" -gt 0 ] && git fetch --depth=1 origin "$BEFORE"; then
+                base=$BEFORE
+              fi ;;
+          esac
+          docs='^((AGENTS|CLAUDE|SPEC|PLAN|PRD|README)\.md|(docs|design)/.+|ops/[^/]+\.md)$'
+          docs_only=false
+          # --no-renames: a file moved into docs/ also counts where it was.
+          if [ -n "$base" ] && files=$(git -c core.quotePath=false diff --name-only --no-renames "$base" HEAD) && [ -n "$files" ]; then
+            echo "$files"
+            grep -qvE "$docs" <<< "$files" || docs_only=true
+          fi
+          echo "docs_only=$docs_only" | tee -a "$GITHUB_OUTPUT"
+
   check:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -31,6 +76,8 @@ jobs:
   # The pipeline tests of the server also need PostgreSQL: Testcontainers in the image reaches
   # the runner's Docker through its socket. Both runs share the generated fixtures.
   media:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -62,7 +109,11 @@ jobs:
   # Testcontainers, migrations, bootstrap and the seeded catalog with real media, the server
   # roles with the FFmpeg build the image pins, the production build of the interface behind
   # `vite preview` (it proxies /api as nginx does), Chromium. Every integration is off.
+  # They gate the release, not the PR: they run on main and by hand (`gh workflow run check.yml
+  # --ref <branch>`).
   e2e:
+    needs: changes
+    if: github.event_name != 'pull_request' && needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -120,6 +171,8 @@ jobs:
   # The stack of the VM (docker-compose.yml) builds from the tag there: the app and proxy
   # images and the compose file are checked here first.
   image:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
