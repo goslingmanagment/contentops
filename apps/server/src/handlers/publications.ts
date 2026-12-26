@@ -517,6 +517,7 @@ export function publicationsHandlers(services: Services): HandlerRegistry {
               enabled: set.enabled,
               stopped: set.autostopReason,
               stopped_words: set.autostopReasonWords ?? null,
+              lock_words: set.lockWords ?? null,
               paid_price_min_mills: set.paidPriceMinMills,
               paid_price_max_mills: set.paidPriceMaxMills,
               repost_threshold_days: set.repostThresholdDays,

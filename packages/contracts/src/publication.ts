@@ -43,6 +43,7 @@ const FINDING_TEXT: Record<string, string> = {
     'Hub: вилка цен страницы не задана — пост с ценой ждёт, пока её задаст владелец',
   price_out_of_range: 'Hub: цена вне вилки цен страницы',
   paid_post_off_on_onlyfans: 'Hub: платные посты на OnlyFans пока выключены',
+  onlyfans_publishing_off: 'Hub: посты на OnlyFans сейчас не ставит — включает владелец',
   volume_high: 'Hub: в этот день постов больше, чем обычно',
   daily_limit_exceeded: 'Hub: в этот день постов больше предела страницы',
   wall_not_on_page: 'Hub: выбранной стены нет на странице',

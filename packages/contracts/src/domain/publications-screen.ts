@@ -93,6 +93,11 @@ export const PublicationPageSchema = z.object({
   stopped: z.string().nullable(),
   /** Why Hub stopped it, in Hub's words. */
   stopped_words: z.string().nullable(),
+  /**
+   * What keeps the page's approved posts from going out now, in Hub's words: a switch (OnlyFans has its own), the
+   * scope of Hub's OnlyFans API key, the page itself. Null — they go.
+   */
+  lock_words: z.string().nullable(),
   paid_price_min_mills: z.int().nullable(),
   paid_price_max_mills: z.int().nullable(),
   repost_threshold_days: z.int(),

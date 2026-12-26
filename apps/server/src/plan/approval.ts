@@ -1,8 +1,9 @@
+import type { Instant } from '@contentops/contracts/domain/common'
 import type { RowApproval, WeekColumn } from '@contentops/contracts/domain/plan'
 import { replaceable } from '../hub/publish-rules'
 import { isConfirmedLevel } from './publication-view'
 import { actorRef, type RowRecord } from './records'
-import { evaluateRow, type PlanState } from './state'
+import { evaluateRow, type PlanState, todayOf } from './state'
 
 /**
  * «Утвердить неделю» (decision of the owner 11.11.2026; SPEC §7, §11.1; DESIGN §4.12): the owner
@@ -11,14 +12,29 @@ import { evaluateRow, type PlanState } from './state'
  */
 
 /**
+ * The row's time has passed: Hub refuses a post in the past, so nothing of it is left to approve.
+ * A vault album goes once its time has come, whenever that was.
+ */
+export function slotPassed(
+  row: Pick<RowRecord, 'surface' | 'slot_date' | 'slot_time' | 'slot_at'>,
+  now: Instant,
+): boolean {
+  if (row.surface === 'vault') return false
+  return row.slot_time === null
+    ? row.slot_date < todayOf({ now })
+    : Date.parse(row.slot_at) <= Date.parse(now)
+}
+
+/**
  * The rows an approval is about: they may still be sent — live, with their files, not marked,
- * their publication not in Hub's hands, not confirmed out.
+ * their time ahead, their publication not in Hub's hands, not confirmed out.
  */
 export function approvable(state: PlanState, row: RowRecord): boolean {
   return (
     !row.cancelled_at &&
     !row.marked_at &&
     row.manifest_id !== null &&
+    !slotPassed(row, state.now) &&
     replaceable(row.hub_status) &&
     !isConfirmedLevel(evaluateRow(state, row).level)
   )
