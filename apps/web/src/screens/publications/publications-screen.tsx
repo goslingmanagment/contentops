@@ -28,6 +28,7 @@ import { QueryErrorLine } from '@/shell/field/query-error-line'
 import { RefreshStrip } from '@/shell/field/refresh-strip'
 import { useCurrentModel } from '@/shell/model/model-context'
 import { type Picks, pickAll, pickedItems, togglePick } from './batch-pick'
+import { platformLocks } from './page-lock'
 import { PublicationPanel } from './publication-panel'
 import type { PublicationsSearch } from './search'
 import { SettingsPanel } from './settings-panel'
@@ -200,7 +201,13 @@ export function PublicationsScreen() {
           <p className="text-sm text-attention-ink">
             Общий выключатель публикаций выключен: ничего не публикуется ни на одной странице.
           </p>
-        ) : null}
+        ) : (
+          platformLocks(data?.pages ?? []).map((lock) => (
+            <p key={lock.words} className="text-sm text-attention-ink">
+              {lock.pages.join(', ')}: Hub сейчас не ставит посты — {lock.words}.
+            </p>
+          ))
+        )}
       </div>
       {approvable.length > 0 ? (
         <BatchBar
@@ -508,7 +515,7 @@ function PagesStrip({
 
 function pageState(page: PublicationPage): { word: string; tone: string } {
   if (page.stopped) return { word: 'Остановлена', tone: 'bg-destructive' }
-  if (!page.enabled) return { word: 'Не публикует', tone: 'bg-ink-3' }
+  if (!page.enabled || page.lock_words) return { word: 'Не публикует', tone: 'bg-ink-3' }
   if (page.queue && (page.queue.last_failure || !page.queue.complete || page.queue.stale)) {
     return { word: 'Расписание не прочитано', tone: 'bg-attention' }
   }

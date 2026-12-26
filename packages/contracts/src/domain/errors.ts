@@ -50,7 +50,8 @@ export const ERROR_CODES = [
   'item_in_use',
   /**
    * Hub does not publish this row (5б): a mass message, a surface of the other platform, an
-   * OnlyFans file not in the page's vault, «Публикация» off, a row without time.
+   * OnlyFans file not in the page's vault, «Публикация» off, a row without time or, in an approval of
+   * the week, with its time passed.
    */
   'publication_refused',
   /** Hub's blocking check stands: «Hub: вилка цен страницы не задана». */

@@ -158,6 +158,8 @@ export interface HubPublicationSettings {
   autostopReason: string | null
   /** Why Hub stopped the page, in Hub's words; null — not stopped, or an older Hub. */
   autostopReasonWords?: string | null
+  /** What keeps the page's approved posts from going out now, in Hub's words; null — they go, or an older Hub. */
+  lockWords?: string | null
   paidPriceMinMills: number | null
   paidPriceMaxMills: number | null
   repostThresholdDays: number
@@ -509,6 +511,7 @@ export function createPersonDoor(options: PersonDoorOptions): PersonDoor {
               autostopReason: typeof page.autostopReason === 'string' ? page.autostopReason : null,
               autostopReasonWords:
                 typeof page.autostopReasonWords === 'string' ? page.autostopReasonWords : null,
+              lockWords: typeof page.lockWords === 'string' ? page.lockWords : null,
               paidPriceMinMills: num(page.paidPriceMinMills),
               paidPriceMaxMills: num(page.paidPriceMaxMills),
               repostThresholdDays: num(page.repostThresholdDays) ?? 0,

@@ -11639,6 +11639,12 @@
               "null"
             ]
           },
+          "lock_words": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "paid_price_min_mills": {
             "anyOf": [
               {
@@ -11748,6 +11754,7 @@
           "enabled",
           "stopped",
           "stopped_words",
+          "lock_words",
           "paid_price_min_mills",
           "paid_price_max_mills",
           "repost_threshold_days",

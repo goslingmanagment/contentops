@@ -350,8 +350,8 @@ export const WeekColumnSchema = z.object({
   /** Hub of the page when it is not working, phrased without the page: the column names it. */
   integration: IntegrationLineSchema.nullable(),
   /**
-   * «Утвердить неделю» of the page (11.11.2026), over the rows that may still be sent: approved
-   * as they are, changed after the approval, never approved; the latest approval.
+   * «Утвердить неделю» of the page (11.11.2026), over the rows that may still be sent (a post
+   * whose time has passed may not): approved as they are, changed after the approval, never approved; the latest approval.
    */
   approval: z
     .object({
