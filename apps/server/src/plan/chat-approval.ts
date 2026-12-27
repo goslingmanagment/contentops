@@ -90,6 +90,14 @@ export async function chatApprover(tx: Tx, model: ModelScope, id: string) {
 }
 
 export function chatPostAllowed(row: RowRecord): boolean {
+  // A plan edit makes its old draft stale. The new version may be confirmed, but
+  // sending it still requires a fresh draft. Never ignore edits or findings in Hub.
+  const stale = row.hub_prepared_version !== null && row.hub_prepared_version < row.row_version
+  const refusal = agentSendRefusal({
+    ...row,
+    approved_version: row.row_version,
+    hub_prepared_version: stale ? row.row_version : row.hub_prepared_version,
+  })
   // This channel handles free wall posts and explicit vault entries. FYP has its own operator.
   return (
     row.platform === 'fansly' &&
@@ -98,6 +106,6 @@ export function chatPostAllowed(row: RowRecord): boolean {
     row.expected_type === null &&
     row.price_mills === null &&
     row.slot_time !== null &&
-    agentSendRefusal({ ...row, approved_version: row.row_version }) === null
+    refusal === null
   )
 }

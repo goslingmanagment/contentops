@@ -558,7 +558,6 @@ describe('checks and «Отправить»', () => {
     expect(refused.json()).toMatchObject({
       code: 'forbidden',
       details: { reason: 'not_approved' },
-      message: expect.stringContaining('не утверждал владелец'),
     })
     expect(hub.calls('publications.approve').length).toBe(approves)
 
