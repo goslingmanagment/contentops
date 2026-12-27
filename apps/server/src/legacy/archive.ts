@@ -261,8 +261,7 @@ export function unpackArchiveHandler(deps: UnpackDeps): WorkHandler {
 }
 
 type Fetched =
-  | { path: string; sha256: string; route: 'download' | 'local_copy' }
-  | { blocked: string }
+  { path: string; sha256: string; route: 'download' | 'local_copy' } | { blocked: string }
 
 /** The archive's bytes: the local copy when the list allows it, else the frozen revision by API. */
 async function fetchArchive(

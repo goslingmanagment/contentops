@@ -32,9 +32,7 @@ export function statsSearchOf(search: Omit<HubEntrySearch, 'model'>): StatsSearc
 }
 
 export type HubEntryTarget =
-  | { kind: 'model'; model: string }
-  | { kind: 'missing'; asked: string }
-  | { kind: 'none' }
+  { kind: 'model'; model: string } | { kind: 'missing'; asked: string } | { kind: 'none' }
 
 /**
  * Where Hub's old address lands: the model Hub names, when it is one of the person's; a model Hub names that is not

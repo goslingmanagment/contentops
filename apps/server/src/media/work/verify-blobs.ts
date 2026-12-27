@@ -14,10 +14,7 @@ import { sha256OfFile, shaHex } from '../storage'
  */
 
 export type UnreferencedOrigin =
-  | 'rejected_draft'
-  | 'alias_draft'
-  | 'released_web_upload'
-  | 'orphan_blob'
+  'rejected_draft' | 'alias_draft' | 'released_web_upload' | 'orphan_blob'
 
 export interface VerifyReport {
   checked: number

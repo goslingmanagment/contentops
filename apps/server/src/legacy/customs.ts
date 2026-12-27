@@ -211,9 +211,7 @@ export async function unlinkedCustoms(q: Queryable, modelId: string): Promise<Op
 }
 
 export type GroupOrder =
-  | { kind: 'link'; candidate: Candidate; evidence: string[] }
-  | { kind: 'ask' }
-  | { kind: 'none' }
+  { kind: 'link'; candidate: Candidate; evidence: string[] } | { kind: 'ask' } | { kind: 'none' }
 
 /**
  * The order of a group of the import before it is accepted by itself; `ask` has written the

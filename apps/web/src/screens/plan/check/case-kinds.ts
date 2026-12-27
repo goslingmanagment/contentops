@@ -6,13 +6,7 @@ import type { CheckCase, CheckCaseKind, Platform } from '@contentops/contracts'
  */
 
 export type CaseAction =
-  | 'confirm'
-  | 'reject'
-  | 'review'
-  | 'bind'
-  | 'bind-suggested'
-  | 'outside'
-  | 'reject-all'
+  'confirm' | 'reject' | 'review' | 'bind' | 'bind-suggested' | 'outside' | 'reject-all'
 
 /** Подписи кнопок строки и меню (DESIGN §4.15). */
 export const ACTION_LABEL: Record<CaseAction, string> = {

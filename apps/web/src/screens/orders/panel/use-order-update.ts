@@ -16,13 +16,7 @@ import { useCurrentModel } from '@/shell/model/model-context'
 
 /** Какое поле правится: к нему встаёт строка конфликта. */
 export type OrderFieldKey =
-  | 'buyer'
-  | 'account'
-  | 'brief'
-  | 'duration_raw'
-  | 'wants'
-  | 'deadline'
-  | 'fan_name'
+  'buyer' | 'account' | 'brief' | 'duration_raw' | 'wants' | 'deadline' | 'fan_name'
 
 interface SaveRequest {
   field: OrderFieldKey

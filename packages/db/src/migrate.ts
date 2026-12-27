@@ -40,11 +40,7 @@ export interface MigrateResult {
 }
 
 export type MigrationErrorCode =
-  | 'bad_file'
-  | 'checksum_mismatch'
-  | 'missing_file'
-  | 'out_of_order'
-  | 'apply_failed'
+  'bad_file' | 'checksum_mismatch' | 'missing_file' | 'out_of_order' | 'apply_failed'
 
 export class MigrationError extends Error {
   readonly code: MigrationErrorCode

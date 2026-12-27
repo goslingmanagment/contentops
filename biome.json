@@ -1,16 +1,12 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.14/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
     "useIgnoreFile": true
   },
   "files": {
-    "includes": [
-      "apps/**/src/**",
-      "packages/**/src/**",
-      "!packages/ui/src/components/**"
-    ]
+    "includes": ["apps/**/src/**", "packages/**/src/**", "!packages/ui/src/components/**"]
   },
   "formatter": {
     "enabled": true,
@@ -21,7 +17,10 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "preset": "recommended"
+      "preset": "recommended",
+      "complexity": {
+        "useMathMinMax": "off"
+      }
     }
   },
   "javascript": {

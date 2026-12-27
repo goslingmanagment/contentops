@@ -10,11 +10,7 @@ import type { SourceKind } from './types.ts'
  *   an unexpected status, a checksum that never matches.
  */
 export type SourceErrorKind =
-  | 'auth_rejected'
-  | 'rate_limited'
-  | 'transient'
-  | 'not_found'
-  | 'bad_response'
+  'auth_rejected' | 'rate_limited' | 'transient' | 'not_found' | 'bad_response'
 
 export interface SourceErrorInit {
   source: SourceKind

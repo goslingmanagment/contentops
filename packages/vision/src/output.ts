@@ -28,8 +28,7 @@ const OUTPUT = {
 } as const
 
 export type Parsed<S extends Stage> =
-  | { kind: 'answer'; output: StageOutput[S] }
-  | { kind: 'refused'; reason: string }
+  { kind: 'answer'; output: StageOutput[S] } | { kind: 'refused'; reason: string }
 
 /** The text the model wrote (thinking left out) → the stage's output or a refusal in words. */
 export function parseAnswer<S extends Stage>(

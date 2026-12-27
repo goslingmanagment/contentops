@@ -12,8 +12,7 @@ export type SurfaceSource = 'hub' | 'km_mark' | 'km' | 'plan' | 'import' | 'hub_
 
 /** The refs that make a placement one publication: a post, or a file in a named album. */
 export type Refs =
-  | { kind: 'post'; postRef: string }
-  | { kind: 'vault'; albumRef: string; mediaRef: string }
+  { kind: 'post'; postRef: string } | { kind: 'vault'; albumRef: string; mediaRef: string }
 
 export interface PlacementTarget {
   surface: MatchSurface

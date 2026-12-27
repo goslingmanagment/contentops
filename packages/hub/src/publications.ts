@@ -52,13 +52,7 @@ export function canCancel(status: string): boolean {
  * the cancelled one.
  */
 export type PublicationRowState =
-  | 'draft'
-  | 'sent'
-  | 'scheduled'
-  | 'published'
-  | 'not_published'
-  | 'unverified'
-  | 'cancelled'
+  'draft' | 'sent' | 'scheduled' | 'published' | 'not_published' | 'unverified' | 'cancelled'
 
 export function publicationRowState(status: string): PublicationRowState {
   switch (status) {
@@ -92,8 +86,7 @@ export function publicationRowState(status: string): PublicationRowState {
 export type MediaKey = `vault:${string}` | `file:${number}`
 
 export type PublicationMediaInput =
-  | { source: 'vault'; mediaRef: string }
-  | { source: 'file'; fileId: number }
+  { source: 'vault'; mediaRef: string } | { source: 'file'; fileId: number }
 
 export function parseMediaKey(key: string): PublicationMediaInput {
   const vault = key.match(/^vault:([0-9A-Za-z_-]{1,64})$/)
@@ -105,8 +98,7 @@ export function parseMediaKey(key: string): PublicationMediaInput {
 
 /** Who sees a Fansly post: every subscriber, or the subscribers of these tiers. */
 export type FanslyAudience =
-  | { kind: 'subscribers' }
-  | { kind: 'tiers'; tierRefs: readonly string[] }
+  { kind: 'subscribers' } | { kind: 'tiers'; tierRefs: readonly string[] }
 
 /** The fields of a plan row a draft is made of (PLAN 4а, SPEC §7). */
 export interface DraftInput {
