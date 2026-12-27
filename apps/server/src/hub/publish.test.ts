@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { addDays, isoWeekOf, weekDates } from '@contentops/contracts/clock'
 import type { NewPlanRow } from '@contentops/contracts/commands/plan'
 import { IssuedTokenSchema } from '@contentops/contracts/domain/agents'
@@ -44,6 +44,7 @@ import {
  * Nothing here reaches a real Hub: every name, ref and caption is fictional.
  */
 
+const sourceEnv: Record<string, string> = {}
 let server: TestServer
 let db: Db
 let hub: FakeHub
@@ -85,7 +86,7 @@ const publishOptions = () => ({ client: () => fakeClient(hub).client, media, wai
 const publish = () => hubPublishHandler(publishOptions())
 
 beforeAll(async () => {
-  server = await testServer({ secrets: { hub: true } })
+  server = await testServer({ secrets: { hub: true }, sourceEnv })
   db = server.db
   hub = await startFakeHub()
   hub.setNow(new Date())
@@ -1081,6 +1082,89 @@ describe('the page and the platform', () => {
     expect(response.statusCode, response.body).toBe(200)
     expect(response.json()).toMatchObject({ enabled: true, publication: null, can_prepare: true })
   })
+})
+
+it('one verified reply covers only the free versions shown, across weeks, and cannot undo a revocation', async () => {
+  const post = await put({ item_id: 'SET-074', date: day(83), time: '19:00' })
+  const later = await put({ item_id: 'SET-074', date: day(90), time: '19:00' })
+  const stale = await put({ item_id: 'SET-074', date: day(91), time: '19:00' })
+  const ppv = await put({ item_id: 'PPV-076', date: day(92), time: '19:00' })
+  const fyp = await put({ item_id: 'FYP-0801', surface: 'fyp', date: day(93), time: '19:00' })
+  const omitted = await put({ item_id: 'SET-074', date: day(94), time: '19:00' })
+  const key = randomBytes(32)
+  sourceEnv.PLAN_CHAT_APPROVAL = Buffer.from(
+    JSON.stringify({
+      agent: agentId,
+      account: 'lora-1',
+      people: { '11': diana.id },
+      chats: [-12],
+      key: key.toString('hex'),
+    }),
+  ).toString('base64')
+  const rows = [post, later, stale, ppv, fyp].map(({ id, version }) => ({
+    id,
+    version: id === stale.id ? version + 1 : version,
+  }))
+  const at = Math.floor(Date.now() / 1000)
+  const signed = (sender = 11, time = at) => {
+    const data = [
+      'plan.telegram.v1',
+      'lora',
+      'lora-1',
+      -12,
+      21,
+      22,
+      sender,
+      time,
+      rows.map(({ id, version }) => [id, version]),
+    ]
+    return {
+      account: 'lora-1',
+      chat: -12,
+      proposal: 21,
+      message: 22,
+      sender,
+      at: time,
+      rows,
+      signature: createHmac('sha256', key).update(JSON.stringify(data)).digest('hex'),
+    }
+  }
+  const confirm = (body: ReturnType<typeof signed>, as = agent) =>
+    call(server.app, {
+      method: 'POST',
+      url: '/api/v1/lora/plan/rows:confirm',
+      as,
+      key: newKey(),
+      body,
+    })
+  const body = signed()
+  expect((await confirm(body, diana.session)).statusCode).toBe(403)
+  expect((await confirm(signed(15))).statusCode).toBe(403)
+  expect((await confirm(signed(11, at - 3600))).statusCode).toBe(403)
+  expect((await confirm({ ...body, rows: rows.slice(0, 1) })).statusCode).toBe(403)
+  const answer = await confirm(body)
+  expect(answer.statusCode, answer.body).toBe(200)
+  expect(answer.json().results.map((r: { code: string | null }) => r.code)).toEqual([
+    null,
+    null,
+    'version_mismatch',
+    'publication_refused',
+    'publication_refused',
+  ])
+  expect((await rowOf(post.id)).approval).toMatchObject({ current: true, by: { id: diana.id } })
+  expect((await rowOf(later.id)).approval?.current).toBe(true)
+  expect((await rowOf(omitted.id)).approval).toBeNull()
+  const revoke = await call(server.app, {
+    method: 'POST',
+    url: `/api/v1/lora/plan/weeks/${isoWeekOf(post.date)}:revoke-approval`,
+    as: diana.session,
+    key: newKey(),
+    body: { account: 'lora-1' },
+  })
+  expect(revoke.statusCode).toBe(200)
+  expect((await confirm(body)).statusCode).toBe(200)
+  expect((await rowOf(post.id)).approval).toBeNull()
+  expect((await rowOf(later.id)).approval?.current).toBe(true)
 })
 
 describe('«Утвердить неделю» (decision of the owner 11.11.2026)', () => {

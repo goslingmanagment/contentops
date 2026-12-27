@@ -46,7 +46,7 @@ export function PlanWeekView({ week }: { week: IsoWeek }) {
   )
   const { openPlanDialog } = usePlanDialog()
   const actions = useWeekActions(week, data, today, access)
-  const approval = useWeekApproval(week, data)
+  const approval = useWeekApproval(week)
   const [drawer, setDrawer] = useState<DrawerState | null>(null)
   const order = useMemo(
     () => (data ? orderedRows(data, model.accounts) : []),
@@ -88,11 +88,8 @@ export function PlanWeekView({ week }: { week: IsoWeek }) {
       selection.selectRows(ids)
     },
     openEmpty,
-    // Утверждает неделю владелец или КМ модели (план продуктов §2.4); остальные видят состояние.
     approval: {
-      owner: access.role === 'owner' || access.role === 'manager',
-      pending: approval.pending,
-      approve: approval.approve,
+      canRevoke: !approval.pending && (access.role === 'owner' || access.role === 'manager'),
       revoke: approval.revoke,
     },
   }

@@ -282,22 +282,6 @@ export function usePlanCommands(model: ModelCode) {
         }),
       sendMany: ({ key, rows }: Call & { rows: readonly { id: string; version: number }[] }) =>
         api.plan.sendMany({ params: { model }, body: { rows: [...rows] }, idempotencyKey: key }),
-      /** «Утвердить неделю» страницы (владелец, 11.11.2026): строки с версиями, как он их видел. */
-      approveWeek: ({
-        key,
-        week,
-        account,
-        rows,
-      }: Call & {
-        week: IsoWeek
-        account: AccountCode
-        rows: readonly { id: string; version: number }[]
-      }) =>
-        api.plan.approveWeek({
-          params: { model, week },
-          body: { account, rows: [...rows] },
-          idempotencyKey: key,
-        }),
       revokeWeekApproval: ({
         key,
         week,

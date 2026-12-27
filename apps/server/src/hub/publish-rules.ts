@@ -122,7 +122,7 @@ export function agentDraftRefusal(
 
 /** The refusal in words: the 403 of the route and the error of the work. */
 export const AGENT_SEND_TEXT: Record<AgentSendReason, string> = {
-  not_approved: 'Строку не утверждал владелец — агент её не отправляет',
+  not_approved: 'Пост ждёт согласования',
   changed: 'Строку или черновик в Hub изменили после утверждения владельца или после «Подготовить»',
   spent: 'Утверждение уже ушло на отправку — строку утверждают заново',
   paid: 'Платный пост — отправляет только человек',

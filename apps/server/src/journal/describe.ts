@@ -485,6 +485,12 @@ const WORDING: Record<string, Wording> = {
     noun: 'отмена публикации',
   },
   // «Утвердить неделю» (11.11.2026): `{subject}` is «Fansly 1 · 09.11–15.11».
+  'plan.confirmPosts': {
+    verb: 'принял',
+    rest: 'подтверждение постов {subject} в Telegram',
+    noun: 'согласование постов',
+    tail: (after) => rowsCount(after.get('Строк')),
+  },
   'plan.approveWeek': {
     verb: 'утвердил',
     rest: 'неделю {subject}',

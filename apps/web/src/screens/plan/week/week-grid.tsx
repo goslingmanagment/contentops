@@ -8,11 +8,9 @@ import { cellItems } from './week-layout'
 export interface GridHandlers extends CellHandlers {
   selectRows: (rowIds: readonly string[]) => void
   openEmpty: (account: AccountCode) => void
-  /** «Утвердить неделю» в шапке столбца (11.11.2026): кнопки — только у владельца. */
+  /** Отзыв согласования в шапке столбца. */
   approval: {
-    owner: boolean
-    pending: boolean
-    approve: (account: AccountCode) => void
+    canRevoke: boolean
     revoke: (account: AccountCode) => void
   }
 }
@@ -85,10 +83,8 @@ export function WeekGrid({ week, accounts, today, selectedKeys, canAct, handlers
               )
             }
             approval={{
-              owner: handlers.approval.owner,
-              pending: handlers.approval.pending,
+              canRevoke: handlers.approval.canRevoke,
               today,
-              onApprove: () => handlers.approval.approve(account.code),
               onRevoke: () => handlers.approval.revoke(account.code),
             }}
           />
