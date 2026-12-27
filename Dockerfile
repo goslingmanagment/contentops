@@ -116,5 +116,5 @@ USER 1000:1000
 CMD ["node", "dist/main.js"]
 
 # nginx of the stack with the built interface; its config is mounted from ops/nginx.
-FROM nginx:1.30.6-alpine AS proxy
+FROM nginx:1.30.9-alpine AS proxy
 COPY --from=app /app/web /usr/share/nginx/html

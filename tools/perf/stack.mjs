@@ -199,7 +199,7 @@ docker(
   `${storageEnv.DERIVED_ROOT}:/srv/derived:ro`,
   '-v',
   `${storageEnv.TMP_ROOT}:/srv/tmp:ro`,
-  'nginx:1.30.6-alpine',
+  'nginx:1.30.9-alpine',
 )
 await until(async () => (await fetch(`http://localhost:${PROXY_PORT}/healthz`)).ok, 'nginx')
 console.log(`\nperf stand: http://localhost:${PROXY_PORT} · dmitriy / ${OWNER_PASSWORD}\n`)
