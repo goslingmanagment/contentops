@@ -40,8 +40,9 @@ contentops help
 
 Every changing call sends one `Idempotency-Key` per run and prints it to stderr:
 `idempotency-key: 3f0c…`. To repeat the same intent after a lost answer or a network error,
-run the command again with `--idempotency-key <that key>`: the server replays the stored
-answer instead of applying the change twice. A new key means a new intent.
+run the command again with `--idempotency-key <that key>`. The server replays the stored
+answer. For `plan confirmPosts` the server always uses the chat and the original proposal
+message as the key. A repeat cannot restore a revoked approval.
 
 Changes of a versioned record need `--if-match <version>` (the `version` of the record you
 read); a stale one answers 412, a missing one 428.
@@ -103,7 +104,7 @@ pnpm contentops inbox mark --model ari --group <id> --if-match 4 --body @markup.
 ## What an agent cannot do
 
 The server answers an agent token 403 `forbidden` where a person must act (SPEC §11.1):
-`plan send` / `plan sendMany` (agents prepare, people send), a `price_mills` in `plan createRows`
+`plan approveWeek`, `plan revokeWeekApproval`, a `price_mills` in `plan createRows`
 or a changed one in `plan updateRow`, `objects remove`, and `inbox dismissAlert` (the owner's
 «Понятно» on a copy of a custom). A row without a price, an edit that leaves the price as it is,
 and every read stay open to an agent.
@@ -128,8 +129,10 @@ it finds nothing to do (stderr says so, exit 0).
 
 ### An agent runs a week
 
-The owner approves a page's week in the interface («Утвердить неделю», decision of 11.11.2026);
-the agent then places the free posts itself. Both commands read the week first
+A person replies to the exact list of posts in Telegram. The trusted reader checks
+the reply and submits the signed row versions with `plan confirmPosts`. An agent
+cannot use `plan approveWeek` or produce an approval with its own token.
+Both commands below read the week first
 (`plan week`), act only on the rows the server would take, and print every row of the page's
 week with its outcome — `{rows: [{id, row, ok, code}]}`:
 

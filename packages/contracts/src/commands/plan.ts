@@ -172,6 +172,22 @@ export const ApproveWeekCommandSchema = z.object({
 })
 export type ApproveWeekCommand = z.infer<typeof ApproveWeekCommandSchema>
 
+/** One signed Telegram reply to a particular list of row versions, possibly across weeks. */
+export const ConfirmPostsCommandSchema = z.strictObject({
+  account: AccountCodeSchema,
+  chat: z.int(),
+  proposal: z.int().positive(),
+  message: z.int().positive(),
+  sender: z.int().positive(),
+  at: z.int().positive(),
+  rows: z
+    .array(z.strictObject({ id: z.uuid(), version: z.int().positive() }))
+    .min(1)
+    .max(40),
+  signature: z.string().regex(/^[0-9a-f]{64}$/),
+})
+export type ConfirmPostsCommand = z.infer<typeof ConfirmPostsCommandSchema>
+
 /** «Отозвать» the approval of a page's week: the stamps of its rows go. */
 export const RevokeWeekApprovalCommandSchema = z.object({ account: AccountCodeSchema })
 export type RevokeWeekApprovalCommand = z.infer<typeof RevokeWeekApprovalCommandSchema>

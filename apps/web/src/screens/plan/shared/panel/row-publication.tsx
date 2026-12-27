@@ -139,7 +139,7 @@ export function RowPublication({ row, canAct }: { row: PlanRow; canAct: boolean 
 
 /** Почему агент не отправит строку сам (решение владельца 11.11.2026). */
 const AGENT_WORD: Record<AgentSendReason, string> = {
-  not_approved: 'неделю не утверждали — агент не отправит',
+  not_approved: 'пост ждёт согласования',
   changed: 'изменено после утверждения или после «Подготовить» — агент не отправит',
   spent: 'утверждение ушло на отправку — агент снова не отправит',
   paid: 'платный пост — отправляет человек',
@@ -161,8 +161,8 @@ function ApprovalNote({ row }: { row: PlanRow }) {
       <p className="flex items-start gap-1.5 text-attention-ink text-sm">
         <StatusSign kind="turn" size={14} className="mt-0.5" />
         <span>
-          Утверждено {formatStamp(approval.at, clock.now())}, потом строку изменили — агент не
-          отправит, пока владелец не утвердит снова
+          После согласования {formatStamp(approval.at, clock.now())} пост изменили. Нужно
+          согласовать его заново.
         </span>
       </p>
     )

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import {
   ApproveWeekCommandSchema,
   CancelRowCommandSchema,
+  ConfirmPostsCommandSchema,
   CreatePlanRowsCommandSchema,
   CreatePlanRowsResultSchema,
   CreateReleaseCommandSchema,
@@ -172,6 +173,13 @@ export const planRoutes = {
     method: 'POST',
     path: '/api/v1/{model}/plan/weeks/{week}:approve',
     body: ApproveWeekCommandSchema,
+    response: BatchResultSchema,
+  }),
+  /** Apply a verified human reply to the exact posts shown in chat. */
+  confirmPosts: defineRoute({
+    method: 'POST',
+    path: '/api/v1/{model}/plan/rows:confirm',
+    body: ConfirmPostsCommandSchema,
     response: BatchResultSchema,
   }),
   /** «Отозвать»: the owner takes the approval of the page's week back; per row cleared. */

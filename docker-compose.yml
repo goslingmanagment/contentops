@@ -78,6 +78,7 @@ services:
     environment:
       <<: *app-env
       ROLE: web
+      PLAN_CHAT_APPROVAL: ${PLAN_CHAT_APPROVAL:-}
       HOST: 0.0.0.0
       PORT: "3000"
       PUBLIC_URL: ${PUBLIC_URL:?set PUBLIC_URL in .env}

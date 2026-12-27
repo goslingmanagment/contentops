@@ -9,6 +9,7 @@ import type { Actor, ModelScope } from '../context'
 import { ApiProblem } from '../errors'
 import type { HandlerRegistry } from '../handlers'
 import { approvable } from '../plan/approval'
+import { chatApprover, chatPostAllowed, verifyReply } from '../plan/chat-approval'
 import { loadRows, type RowRecord } from '../plan/records'
 import { loadState } from '../plan/state'
 import { accountId } from '../plan/writes'
@@ -65,16 +66,74 @@ export function planApprovalHandlers(services: Services): HandlerRegistry {
     return { rows, state, label }
   }
 
-  async function stamp(tx: Tx, model: ModelScope, row: RowRecord, actor: Actor) {
+  async function stamp(tx: Tx, model: ModelScope, row: RowRecord, personId: string) {
     await tx.execute(sql`
       UPDATE posting_plan_rows
-         SET approved_at = now(), approved_by = ${actor.id}::uuid, approved_version = row_version
+         SET approved_at = now(), approved_by = ${personId}::uuid, approved_version = row_version
        WHERE model_id = ${model.id}::uuid AND id = ${row.id}::uuid
          AND row_version = ${row.row_version}`)
   }
 
   return {
     plan: {
+      confirmPosts: ({ body, ctx }) => {
+        // One decision per proposal, even on a retry with a fresh CLI key, after a revoke
+        // or if a second person replies. The shared command transaction serializes retries.
+        const idempotencyKey = `telegram:${body.chat}:${body.proposal}`
+        return command({ ctx: { ...ctx, idempotencyKey }, body }, async (tx, actor) => {
+          const model = modelOf(ctx.model)
+          const personId = verifyReply(
+            services.sourceEnv.PLAN_CHAT_APPROVAL,
+            actor,
+            model.code,
+            body,
+          )
+          const person = await chatApprover(tx, model, personId)
+          const pageId = await accountId(tx, model, body.account)
+          const ids = body.rows.map((row) => row.id)
+          const rows = await loadRows(
+            tx,
+            model,
+            sql`
+            AND r.account_id = ${pageId}::uuid AND r.id = ANY(${sql.param(ids)}::uuid[])`,
+            true,
+          )
+          const state = await loadState(tx, model)
+          const results: BatchResult['results'] = []
+          for (const { id, version } of body.rows) {
+            const row = rows.find((candidate) => candidate.id === id)
+            const code = !row
+              ? 'not_found'
+              : row.row_version !== version
+                ? 'version_mismatch'
+                : !chatPostAllowed(row) ||
+                    !approvable(state, row) ||
+                    Date.parse(row.slot_at) <= Date.parse(state.now)
+                  ? 'publication_refused'
+                  : null
+            if (row && code === null) await stamp(tx, model, row, person.id)
+            results.push({ id, ok: code === null, code })
+          }
+          await logAction(tx, {
+            modelId: model.id,
+            subjectKind: 'plan',
+            subjectLabel: body.account,
+            after: {
+              Подтверждение: person.display_name,
+              Telegram: {
+                chat: body.chat,
+                proposal: body.proposal,
+                message: body.message,
+                sender: body.sender,
+                at: body.at,
+              },
+              Строк: results.filter((r) => r.ok).length,
+              Строки: body.rows.filter((_, i) => results[i]?.ok),
+            },
+          })
+          return { results }
+        })
+      },
       approveWeek: ({ params, body, ctx }) =>
         command({ ctx, body }, async (tx, actor) => {
           assertOwnerPerson(actor)
@@ -103,7 +162,7 @@ export function planApprovalHandlers(services: Services): HandlerRegistry {
                       ? 'version_mismatch'
                       : null
             if (row && code === null) {
-              await stamp(tx, model, row, actor)
+              await stamp(tx, model, row, actor.id)
               stamped.push({ id, version })
             }
             results.push({ id, ok: code === null, code })

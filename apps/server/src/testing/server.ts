@@ -64,6 +64,7 @@ export interface TestServer {
 export async function testServer(
   options: {
     secrets?: IntegrationSecrets
+    sourceEnv?: Record<string, string>
     filesDirect?: boolean
     hubSignin?: HubSigninSetup
     hubAgentKeys?: HubAgentKeyService
@@ -83,7 +84,7 @@ export async function testServer(
     db,
     publicUrl: 'http://localhost:5173',
     secrets: options.secrets ?? NO_SECRETS,
-    sourceEnv: {},
+    sourceEnv: options.sourceEnv ?? {},
     logger: createLogger({ level: process.env.TEST_LOG === '1' ? 'error' : 'silent' }),
     storage: store.roots,
     ...(options.filesDirect ? { filesDirect: true } : {}),
