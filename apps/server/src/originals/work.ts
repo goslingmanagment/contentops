@@ -34,10 +34,7 @@ import type { OriginalsTransport } from './transport'
  */
 
 export type OriginalsKind =
-  | 'originals_check'
-  | 'originals_audit'
-  | 'originals_copy'
-  | 'originals_free'
+  'originals_check' | 'originals_audit' | 'originals_copy' | 'originals_free'
 
 export interface OriginalsEnv {
   RCLONE_CONFIG?: string | undefined

@@ -34,13 +34,11 @@ import { canMove } from './week-layout'
 
 /** Что тащат: строку недели (перенос) или плитку из ящика «Ещё не залито» (постановка). */
 export type WeekDragData =
-  | { kind: 'row'; row: PlanRow }
-  | { kind: 'item'; entry: CatalogEntry; surface: SurfaceKind }
+  { kind: 'row'; row: PlanRow } | { kind: 'item'; entry: CatalogEntry; surface: SurfaceKind }
 
 /** Куда отпускают: ячейку «день × страница» или подпись дня. */
 export type WeekDropData =
-  | { kind: 'cell'; date: LocalDate; account: AccountCode }
-  | { kind: 'day'; date: LocalDate }
+  { kind: 'cell'; date: LocalDate; account: AccountCode } | { kind: 'day'; date: LocalDate }
 
 function isDragData(value: unknown): value is WeekDragData {
   return typeof value === 'object' && value !== null && 'kind' in value

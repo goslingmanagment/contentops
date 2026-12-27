@@ -65,12 +65,7 @@ export const MASTER_PROFILE = {
 } as const
 
 export type MasterDecision =
-  | 'encode'
-  | 'copy'
-  | 'skipped_hdr'
-  | 'skipped_av1'
-  | 'skipped_lowrate'
-  | 'skipped_audio'
+  'encode' | 'copy' | 'skipped_hdr' | 'skipped_av1' | 'skipped_lowrate' | 'skipped_audio'
 
 /** `master_checks.verdict` (schema §9.2); `publish_failed` is the caller's (rename failed). */
 export const MASTER_VERDICTS = [
@@ -98,10 +93,7 @@ export type MasterVerdict = (typeof MASTER_VERDICTS)[number]
  * replacement.
  */
 export type MasterAcceptance =
-  | 'master_encoded'
-  | 'master_is_source'
-  | 'accept_as_is_only'
-  | 'wait_replacement'
+  'master_encoded' | 'master_is_source' | 'accept_as_is_only' | 'wait_replacement'
 
 export interface MasterPlan {
   decision: MasterDecision

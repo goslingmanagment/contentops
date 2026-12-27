@@ -64,12 +64,7 @@ export interface FixtureFile {
 }
 
 export type FixtureField =
-  | 'title'
-  | 'title_en'
-  | 'description'
-  | 'tags'
-  | 'chronology'
-  | 'platform_texts'
+  'title' | 'title_en' | 'description' | 'tags' | 'chronology' | 'platform_texts'
 
 export type AliasKind =
   | 'legacy_path'

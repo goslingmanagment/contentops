@@ -12,11 +12,7 @@
  *   passed through as is.
  */
 export type HubErrorKind =
-  | 'auth_rejected'
-  | 'rate_limited'
-  | 'transient'
-  | 'bad_response'
-  | 'refused'
+  'auth_rejected' | 'rate_limited' | 'transient' | 'bad_response' | 'refused'
 
 /** Codes Hub answers on the routes this client calls; any other code passes through too. */
 export const HUB_REFUSAL_CODES = [

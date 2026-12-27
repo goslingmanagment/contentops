@@ -45,8 +45,7 @@ export type RouteInput<R extends Route> = ParamsInput<R> &
 export type RouteOutput<R extends Route> = z.output<R['response']>
 
 export type ConditionalResult<T> =
-  | { status: 'not_modified'; etag: string }
-  | { status: 'ok'; etag: string | null; data: T }
+  { status: 'not_modified'; etag: string } | { status: 'ok'; etag: string | null; data: T }
 
 type AreaClient<Area extends Record<string, Route>> = {
   [Name in keyof Area]: (input: RouteInput<Area[Name]>) => Promise<RouteOutput<Area[Name]>>

@@ -15,8 +15,7 @@ import type {
  * по нему работает выделение `Shift`.
  */
 export type CellItem =
-  | { kind: 'row'; key: string; row: PlanRow }
-  | { kind: 'gap'; key: string; gap: SlotGap }
+  { kind: 'row'; key: string; row: PlanRow } | { kind: 'gap'; key: string; gap: SlotGap }
 
 function timeKey(time: string | null): string {
   return time ?? '00:00'

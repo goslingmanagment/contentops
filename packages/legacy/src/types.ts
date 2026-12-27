@@ -51,9 +51,7 @@ export interface LegacyDate {
  * the product, until then the claim creates no placement.
  */
 export type ProposedAccount =
-  | { kind: 'index'; index: number }
-  | { kind: 'all' }
-  | { kind: 'unknown' }
+  { kind: 'index'; index: number } | { kind: 'all' } | { kind: 'unknown' }
 
 /** Version of the label → account rule, `payload.account_rule` (schema §9.7). */
 export const ACCOUNT_RULE = 'labels@1'

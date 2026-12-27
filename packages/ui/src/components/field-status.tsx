@@ -6,12 +6,7 @@ import { Button } from './button'
 
 /** Состояние поля разметки (DESIGN §5.4). */
 export type FieldStatusKind =
-  | 'empty'
-  | 'draft_ai'
-  | 'draft_import'
-  | 'confirmed'
-  | 'confirmed_previous_version'
-  | 'ai_failed'
+  'empty' | 'draft_ai' | 'draft_import' | 'confirmed' | 'confirmed_previous_version' | 'ai_failed'
 
 interface FieldStatusProps {
   status: FieldStatusKind

@@ -8,9 +8,7 @@ interface WorkerScope {
 }
 
 export type HashMessage =
-  | { kind: 'progress'; share: number }
-  | { kind: 'done'; sha256: string }
-  | { kind: 'failed' }
+  { kind: 'progress'; share: number } | { kind: 'done'; sha256: string } | { kind: 'failed' }
 
 const scope = self as unknown as WorkerScope
 

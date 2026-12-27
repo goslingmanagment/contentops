@@ -33,8 +33,7 @@ interface MultipleChoiceProps<Value extends string> extends ChoiceChipsBase<Valu
 }
 
 export type ChoiceChipsProps<Value extends string> =
-  | SingleChoiceProps<Value>
-  | MultipleChoiceProps<Value>
+  SingleChoiceProps<Value> | MultipleChoiceProps<Value>
 
 /**
  * Выбор значения чипами-пилюлями (DESIGN §7.3–7.4, §8) — один вид на весь продукт: вид

@@ -253,15 +253,7 @@ export function valueFitsKind(value: unknown, kind: HubFieldKind): boolean {
 
 /** Filter operators of Hub's dataset query. */
 export type DatasetFilterOp =
-  | 'eq'
-  | 'neq'
-  | 'lt'
-  | 'lte'
-  | 'gt'
-  | 'gte'
-  | 'in'
-  | 'is_null'
-  | 'is_not_null'
+  'eq' | 'neq' | 'lt' | 'lte' | 'gt' | 'gte' | 'in' | 'is_null' | 'is_not_null'
 
 export interface DatasetFilter {
   field: string

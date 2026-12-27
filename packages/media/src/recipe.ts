@@ -18,22 +18,10 @@ export type JsonValue =
 
 /** `rendition_generations.kind` (schema §3.3). */
 export type RenditionKind =
-  | 'preview'
-  | 'poster'
-  | 'thumb320'
-  | 'thumb640'
-  | 'preview2048'
-  | 'frames'
-  | 'platform'
+  'preview' | 'poster' | 'thumb320' | 'thumb640' | 'preview2048' | 'frames' | 'platform'
 
 export type RecipeKind =
-  | RenditionKind
-  | 'master'
-  | 'probe'
-  | 'phash'
-  | 'uniq'
-  | 'compatible'
-  | 'strip'
+  RenditionKind | 'master' | 'probe' | 'phash' | 'uniq' | 'compatible' | 'strip'
 
 export type ToolName = keyof ToolVersions
 

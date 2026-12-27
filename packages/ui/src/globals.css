@@ -123,6 +123,7 @@
   --text-xl--line-height: 1.75rem;
   --text-xl--font-weight: var(--heading-weight);
 
+  /* biome-ignore lint/correctness/noMissingVarFunction: Tailwind's reset of a theme namespace, not a use of the variable */
   --radius-*: initial;
   --radius-sm: 6px;
   --radius-md: 8px;
