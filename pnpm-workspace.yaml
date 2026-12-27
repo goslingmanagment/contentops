@@ -15,5 +15,8 @@ allowBuilds:
   ssh2: false
 # drizzle-kit declares @esbuild-kit/esm-loader and never loads it: the override only takes its old
 # esbuild (GHSA-67mh-4wv8-2f99) out of the tree.
+minimumReleaseAgeExclude:
+  - '@fontsource/jetbrains-mono@6.0.1'
+  - '@hookform/resolvers@7.0.34'
 overrides:
   '@esbuild-kit/core-utils>esbuild': 0.25.12

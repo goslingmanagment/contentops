@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.28
 # check=skip=FromPlatformFlagConstDisallowed
 #
-# The product's single image (SPEC §12.0–12.1): linux/amd64, Node 24, pinned media tools.
+# The product's single image (SPEC §12.0–12.1): linux/amd64, Node 26, pinned media tools.
 #
 #   base        runtime of every role: Node, static FFmpeg/ffprobe with SVT-AV1, system
 #               libvips with libheif + libde265 (HEIC is read only, no x265), jemalloc
@@ -22,7 +22,7 @@
 # Debian trixie ships libvips 8.16.1, so sharp stays at 0.34.2 (the last release that
 # accepts it); bump both together.
 
-ARG NODE_IMAGE=node:24.22.2-trixie-slim@sha256:54f84b4cf8432b21aaffd5d3ce8d41e12cea0d10d33c09d2f3c9879d49d6b446
+ARG NODE_IMAGE=node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 
 FROM --platform=linux/amd64 ${NODE_IMAGE} AS ffmpeg
 ARG FFMPEG_URL=https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-08-31-13-27/ffmpeg-n8.1.2-50-g1a748fe2cd-linux64-gpl-8.1.tar.xz
