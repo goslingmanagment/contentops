@@ -65,7 +65,7 @@ RUN mkdir -p /usr/local/share/contentops \
       libvips42t64 libheif1 libheif-plugin-libde265 libde265-0 libwebp7 libjemalloc2 \
       > /usr/local/share/contentops/packages.txt \
  && ffmpeg -hide_banner -version | head -n 1 \
- && npm install -g pnpm@12.0.0 \
+ && npm install -g pnpm@12.31.0 \
  && npm cache clean --force
 ENV LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libjemalloc.so.2 \
     CONTENTOPS_PACKAGES_FILE=/usr/local/share/contentops/packages.txt
