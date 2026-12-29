@@ -34,11 +34,11 @@ RUN apt-get update \
  && tar -xJf /tmp/ffmpeg.tar.xz -C /opt/ffmpeg --strip-components=2 \
       --wildcards '*/bin/ffmpeg' '*/bin/ffprobe'
 
-# rclone of the owner's PC (v1.75.1, 24.11.2026): the check of the originals in MEGA, Я.Диск and
+# rclone: the check of the originals in MEGA, Я.Диск and
 # Dropbox (SPEC §9.4). The sum is the one of the release's SHA256SUMS.
 FROM --platform=linux/amd64 ${NODE_IMAGE} AS rclone
-ARG RCLONE_URL=https://github.com/rclone/rclone/releases/download/v1.75.1/rclone-v1.75.1-linux-amd64.zip
-ARG RCLONE_SHA256=982b5aa772841168f8e380f139e9e787b2a105403e32b94da8676a0e1c0a13ab
+ARG RCLONE_URL=https://github.com/rclone/rclone/releases/download/v1.76.1/rclone-v1.76.1-linux-amd64.zip
+ARG RCLONE_SHA256=76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
 ADD --checksum=sha256:${RCLONE_SHA256} ${RCLONE_URL} /tmp/rclone.zip
 RUN apt-get update \
  && apt-get install -y --no-install-recommends unzip ca-certificates \
