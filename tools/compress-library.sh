@@ -152,8 +152,9 @@ process() (
   echo "  → $rel  ($(printf '%.1f' "$mbps") Мбит/с → CRF $crf)"
   local ct; ct=$(ffprobe -v error -show_entries format_tags=creation_time -of csv=p=0 "$src" 2>/dev/null)
   ct=$(python3 -c "
-import sys,datetime
-s=sys.argv[1].strip()
+import sys,re,datetime
+# FFmpeg 9.1 отдаёт дату заголовка файла и ключ creation_time через «;»: нужен ключ.
+s=re.sub(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000000Z;','',sys.argv[1].strip())
 if not s: print(''); raise SystemExit
 for f in ('%Y-%m-%dT%H:%M:%S.%fZ','%Y-%m-%dT%H:%M:%SZ','%Y-%m-%dT%I:%M:%S %pZ','%Y-%m-%d %H:%M:%S'):
     try: print(datetime.datetime.strptime(s,f).strftime('%Y-%m-%dT%H:%M:%SZ')); raise SystemExit
