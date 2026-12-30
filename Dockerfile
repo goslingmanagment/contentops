@@ -132,7 +132,8 @@ RUN pnpm --filter @contentops/server build \
  && pnpm --filter @contentops/web build \
  && pnpm --filter @contentops/server deploy --legacy --prod /out \
  && rm -rf /out/node_modules/.pnpm/@img+sharp-* \
- && cp -r --parents node_modules/.pnpm/sharp@*/node_modules/sharp/src/build/Release/*.node /out \
+ && mkdir -p /out/node_modules/sharp/src/build/Release \
+ && cp node_modules/.pnpm/sharp@*/node_modules/sharp/src/build/Release/*.node /out/node_modules/sharp/src/build/Release/ \
  && node -e "console.log('sharp',require('/out/node_modules/sharp').versions)"
 
 # One image, five services (docker-compose.yml): ROLE=web|migrate|worker|worker-video|
