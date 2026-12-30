@@ -1,7 +1,7 @@
 import { mkdir, rename, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import exifr from 'exifr'
-import sharp from 'sharp'
+import sharp, { type Metadata, type OutputInfo, type Sharp } from 'sharp'
 import phash from 'sharp-phash'
 import type { Artifact } from './derive-video.ts'
 import { removeQuietly, Scratch, sha256File, tempPathIn } from './files.ts'
@@ -143,7 +143,7 @@ const ORIENTATION_ROTATION: Record<number, number> = {
 }
 
 export async function probePhoto(input: string): Promise<PhotoProbe> {
-  let meta: sharp.Metadata
+  let meta: Metadata
   try {
     meta = await sharp(input).metadata()
   } catch (error) {
@@ -282,7 +282,7 @@ export async function processPhoto(options: PhotoOptions): Promise<PhotoResult> 
   // decode is unreadable and waits for a replacement, as a video would (SPEC §9.2).
   const p = PHOTO_PROFILE
   let probe: PhotoProbe
-  let decoded: { data: Buffer; info: sharp.OutputInfo }
+  let decoded: { data: Buffer; info: OutputInfo }
   try {
     probe = await probePhoto(options.input)
     throwIfAborted(signal)
@@ -313,7 +313,7 @@ export async function processPhoto(options: PhotoOptions): Promise<PhotoResult> 
     await mkdir(workDir)
     const frame512 = await fit(p.frame.longSide).png().toBuffer()
     const bits = await phash(frame512)
-    const outputs: { kind: PhotoDerivativeKind; name: string; make: () => sharp.Sharp }[] = []
+    const outputs: { kind: PhotoDerivativeKind; name: string; make: () => Sharp }[] = []
     const want = new Set(kinds)
     if (want.has('preview2048')) {
       outputs.push({

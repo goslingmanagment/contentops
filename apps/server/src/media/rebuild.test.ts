@@ -1,11 +1,12 @@
 import { randomBytes } from 'node:crypto'
 import { enqueueWork, type values } from '@contentops/db'
+import { digested } from '@contentops/media'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createCatalogItems } from '../testing/catalog-factory'
 import { type TestServer, testServer } from '../testing/server'
 import { collectGenerations } from './collector'
-import { createMediaEnv, type MediaEnv } from './pipeline'
+import { activatePipelineVersion, createMediaEnv, type MediaEnv, pipelineRecipes } from './pipeline'
 import { enqueueRebuilds, REBUILD_PRIORITY, rebuildKey } from './rebuild'
 import { activateGeneration, bindGenerations } from './renditions'
 import { shaBytes } from './storage'
@@ -225,5 +226,45 @@ describe('rebuild of renditions by the current recipes', () => {
       },
     ])
     expect(await rebuilds(inFlight)).toEqual([])
+  })
+
+  // Last: it moves the current version on from `env`.
+  it('a newer tool alone rebuilds nothing, a new profile rebuilds its kind', async () => {
+    const sha = await master({ hdr: false, recipes: 'sdr' })
+    const versions = { ...FAKE_VERSIONS, ffmpeg: 'n9.1-test', libvips: '8.19.0', sharp: '0.35.6' }
+    const start = () =>
+      createMediaEnv({
+        db: server.db,
+        store: server.store,
+        lp: 4,
+        owner: 'worker-video:test',
+        log: () => {},
+        versions,
+      })
+    const newer = await start()
+    expect(newer.pipelineVersion).not.toBe(env.pipelineVersion)
+    expect(newer.recipes.master.digest).not.toBe(env.recipes.master.digest)
+    for (const kind of KINDS) {
+      expect(newer.recipes.video[kind].digest).toBe(env.recipes.video[kind].digest)
+      expect(newer.recipes.videoHdr[kind].digest).toBe(env.recipes.videoHdr[kind].digest)
+    }
+    expect(newer.recipes.platform.kept.digest).toBe(env.recipes.platform.kept.digest)
+    expect((await start()).recipes, 'the next role of the image').toEqual(newer.recipes)
+    await enqueueRebuilds(server.db, newer)
+    expect(await rebuilds(sha)).toEqual([])
+
+    const own = pipelineRecipes(versions, 4)
+    const profile = { revision: 2 }
+    own.video.poster = digested({ ...own.video.poster.recipe, profile })
+    const changed = await activatePipelineVersion(server.db, versions, own)
+    expect(changed.recipes.video.poster.digest).toBe(own.video.poster.digest)
+    expect(changed.recipes.video.preview.digest).toBe(env.recipes.video.preview.digest)
+    await enqueueRebuilds(server.db, {
+      pipelineVersion: changed.version,
+      recipes: changed.recipes,
+    })
+    expect((await rebuilds(sha)).map((w) => w.work_key)).toEqual([
+      rebuildKey(changed.version, sha.toString('hex')),
+    ])
   })
 })
