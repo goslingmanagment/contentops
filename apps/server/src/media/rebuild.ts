@@ -8,7 +8,8 @@ import { currentPipelineVersion, type MediaEnv } from './pipeline'
  * … фоном пересобирает только этот вид»): a master whose active preview, poster, thumbnail or
  * annotation frames are of a recipe that no longer applies to it gets one `derive_video` on its
  * bytes. The work builds only the stale kinds (`planKinds`); the old generation is served until
- * the new one is ready, then the collector removes it.
+ * the new one is ready, then the collector removes it. A new version of a tool alone is no recipe
+ * change (`digestsInUse` in `pipeline.ts`).
  *
  * Which recipe applies: HDR by the ffprobe row of the master (`blob_probes.is_hdr`), as for the
  * platform copy (`platformDigest`); a master never probed counts as SDR.

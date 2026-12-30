@@ -240,8 +240,8 @@ export interface ToolVersions {
 export const PINNED_TOOLS = {
   ffmpegPrefix: 'n8.1.2-50-g1a748fe2cd-',
   svtav1: 'v4.2.0-73-gfb0ed7e59',
-  libvips: '8.16.1',
-  sharp: '0.34.2',
+  libvips: '8.19.0',
+  sharp: '0.35.6',
 } as const
 
 const require = createRequire(import.meta.url)

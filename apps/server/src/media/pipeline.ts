@@ -1,16 +1,19 @@
-import type { Db, Queryable } from '@contentops/db'
+import type { Db, Queryable, Tx } from '@contentops/db'
 import {
   canonicalJson,
   DEFAULT_PLATFORM_PROFILE,
   type DigestedRecipe,
   detectToolVersions,
   masterRecipe,
+  PHOTO_DERIVATIVE_KINDS,
   type PlatformProfile,
   photoRecipes,
   platformRecipe,
   probeRecipe,
+  type Recipe,
   sha256Hex,
   type ToolVersions,
+  VIDEO_DERIVATIVE_KINDS,
   videoDerivativeRecipes,
 } from '@contentops/media'
 import { sql } from 'drizzle-orm'
@@ -76,71 +79,145 @@ export function pipelineRecipes(
   }
 }
 
+const PLATFORM_DIGESTS = {
+  kept: 'platform',
+  stripped: 'platform.stripped',
+  hdrKept: 'platform.hdr',
+  hdrStripped: 'platform.hdr.stripped',
+} as const satisfies Record<keyof PipelineRecipes['platform'], string>
+
+type RenditionGroup = 'video' | 'videoHdr' | 'photo' | 'platform'
+
+/** Its name in `recipe_digests` and its place in `rendition_recipes`. */
+interface RenditionRecipe extends DigestedRecipe {
+  name: string
+  group: RenditionGroup
+  kind: string
+}
+
+/** The recipes whose files are kept: every rendition, not the readers (probe, pHash) nor the master. */
+function renditionRecipes(recipes: PipelineRecipes): RenditionRecipe[] {
+  const list: RenditionRecipe[] = []
+  for (const kind of VIDEO_DERIVATIVE_KINDS) {
+    list.push({ ...recipes.video[kind], name: `video.${kind}`, group: 'video', kind })
+    list.push({ ...recipes.videoHdr[kind], name: `video.${kind}.hdr`, group: 'videoHdr', kind })
+  }
+  for (const kind of PHOTO_DERIVATIVE_KINDS) {
+    list.push({ ...recipes.photo[kind], name: `photo.${kind}`, group: 'photo', kind })
+  }
+  for (const kind of ['kept', 'stripped', 'hdrKept', 'hdrStripped'] as const) {
+    list.push({ ...recipes.platform[kind], name: PLATFORM_DIGESTS[kind], group: 'platform', kind })
+  }
+  return list
+}
+
 /** `recipe_digests` of `pipeline_versions`: one digest per output kind. */
 export function recipeDigests(recipes: PipelineRecipes): Record<string, string> {
   const digests: Record<string, string> = {
     master: recipes.master.digest,
     'probe.video': recipes.probeVideo.digest,
     'probe.photo': recipes.probePhoto.digest,
-    platform: recipes.platform.kept.digest,
-    'platform.stripped': recipes.platform.stripped.digest,
-    'platform.hdr': recipes.platform.hdrKept.digest,
-    'platform.hdr.stripped': recipes.platform.hdrStripped.digest,
+    'photo.phash': recipes.photo.phash.digest,
+    'photo.probe': recipes.photo.probe.digest,
   }
-  for (const [kind, r] of Object.entries(recipes.video)) digests[`video.${kind}`] = r.digest
-  for (const [kind, r] of Object.entries(recipes.videoHdr)) digests[`video.${kind}.hdr`] = r.digest
-  for (const [kind, r] of Object.entries(recipes.photo)) digests[`photo.${kind}`] = r.digest
+  for (const { name, digest } of renditionRecipes(recipes)) digests[name] = digest
   return digests
 }
 
-/** The version id: a digest of all recipe digests, stable for one image and settings. */
+/** The recipes with the digests given for their renditions; one that is not named keeps its own. */
+function withDigests(recipes: PipelineRecipes, digests: Record<string, string>): PipelineRecipes {
+  const next: PipelineRecipes = {
+    ...recipes,
+    video: { ...recipes.video },
+    videoHdr: { ...recipes.videoHdr },
+    photo: { ...recipes.photo },
+    platform: { ...recipes.platform },
+  }
+  for (const { name, group, kind, recipe, digest } of renditionRecipes(recipes)) {
+    const target = next[group] as Record<string, DigestedRecipe>
+    target[kind] = { recipe, digest: digests[name] ?? digest }
+  }
+  return next
+}
+
+/**
+ * The version id: a digest of all recipe digests with the tools of this image, stable for one
+ * image and settings.
+ */
 export function pipelineVersionOf(recipes: PipelineRecipes): string {
   return `pv-${sha256Hex(canonicalJson(recipeDigests(recipes))).slice(0, 12)}`
 }
 
 /**
+ * The digests the renditions of an unchanged profile already go by. A digest covers the profile
+ * and the tools (`recipe.ts`), but a newer tool does not spoil a finished file, and rebuilding the
+ * library for it took 16 hours on 17–18.11.2026. So a kind keeps the digest of the last version
+ * with the same profile, and only a new profile rebuilds. To rebuild on purpose — a tool was
+ * broken — change the profile.
+ */
+async function digestsInUse(tx: Tx, recipes: PipelineRecipes): Promise<Record<string, string>> {
+  const { rows } = await tx.execute<{
+    recipes: Partial<Record<RenditionGroup, Record<string, { profile?: unknown }>>>
+    digests: Record<string, string>
+  }>(sql`
+    SELECT rendition_recipes AS recipes, recipe_digests AS digests FROM pipeline_versions
+     WHERE activated_at IS NOT NULL
+     ORDER BY is_current DESC, activated_at DESC`)
+  const digests: Record<string, string> = {}
+  for (const { name, group, kind, recipe } of renditionRecipes(recipes)) {
+    const profile = canonicalJson(recipe.profile)
+    const same = rows.find(
+      (row) =>
+        row.digests[name] && canonicalJson(row.recipes[group]?.[kind]?.profile ?? null) === profile,
+    )
+    if (same) digests[name] = same.digests[name] as string
+  }
+  return digests
+}
+
+/**
  * The current `pipeline_versions` row of this image (schema §3.1): inserted if new and made
- * current on start of the media roles. Several roles starting at once agree under an
- * advisory lock; a new recipe of one kind rebuilds only that kind (its own digest).
+ * current on start of the media roles. Several roles starting at once agree under an advisory
+ * lock and take the digests of the row, whoever inserted it; a new profile of one kind rebuilds
+ * only that kind (its own digest), a new version of a tool rebuilds nothing (`digestsInUse`).
  */
 export async function activatePipelineVersion(
   db: Db,
   versions: ToolVersions,
-  recipes: PipelineRecipes,
-): Promise<{ version: string; activated: boolean }> {
-  const version = pipelineVersionOf(recipes)
-  const renditionRecipes = {
-    video: Object.fromEntries(Object.entries(recipes.video).map(([k, r]) => [k, r.recipe])),
-    videoHdr: Object.fromEntries(Object.entries(recipes.videoHdr).map(([k, r]) => [k, r.recipe])),
-    photo: Object.fromEntries(Object.entries(recipes.photo).map(([k, r]) => [k, r.recipe])),
-    platform: {
-      kept: recipes.platform.kept.recipe,
-      stripped: recipes.platform.stripped.recipe,
-      hdrKept: recipes.platform.hdrKept.recipe,
-      hdrStripped: recipes.platform.hdrStripped.recipe,
-    },
-  }
+  own: PipelineRecipes,
+): Promise<{ version: string; activated: boolean; recipes: PipelineRecipes }> {
+  const version = pipelineVersionOf(own)
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended('pipeline_versions', 0))`)
-    await tx.execute(sql`
-      INSERT INTO pipeline_versions (
-        version, ffmpeg, svtav1, libvips, sharp, phash_algo, master_recipe, rendition_recipes,
-        recipe_digests
-      ) VALUES (
-        ${version}, ${versions.ffmpeg}, ${versions.svtav1}, ${versions.libvips}, ${versions.sharp},
-        ${versions.phash}, ${JSON.stringify(recipes.master.recipe)}::jsonb,
-        ${JSON.stringify(renditionRecipes)}::jsonb, ${JSON.stringify(recipeDigests(recipes))}::jsonb
-      )
-      ON CONFLICT (version) DO NOTHING`)
-    const { rows } = await tx.execute<{ is_current: boolean }>(
-      sql`SELECT is_current FROM pipeline_versions WHERE version = ${version}`,
+    const { rows } = await tx.execute<{ is_current: boolean; digests: Record<string, string> }>(
+      sql`SELECT is_current, recipe_digests AS digests FROM pipeline_versions
+           WHERE version = ${version}`,
     )
-    if (rows[0]?.is_current) return { version, activated: false }
+    const known = rows[0]
+    const recipes = withDigests(own, known?.digests ?? (await digestsInUse(tx, own)))
+    if (known?.is_current) return { version, activated: false, recipes }
+    if (!known) {
+      const stored: Record<string, Record<string, Recipe>> = {}
+      for (const group of ['video', 'videoHdr', 'photo', 'platform'] as const) {
+        stored[group] = Object.fromEntries(
+          Object.entries(recipes[group]).map(([kind, r]) => [kind, r.recipe]),
+        )
+      }
+      await tx.execute(sql`
+        INSERT INTO pipeline_versions (
+          version, ffmpeg, svtav1, libvips, sharp, phash_algo, master_recipe, rendition_recipes,
+          recipe_digests
+        ) VALUES (
+          ${version}, ${versions.ffmpeg}, ${versions.svtav1}, ${versions.libvips},
+          ${versions.sharp}, ${versions.phash}, ${JSON.stringify(recipes.master.recipe)}::jsonb,
+          ${JSON.stringify(stored)}::jsonb, ${JSON.stringify(recipeDigests(recipes))}::jsonb
+        )`)
+    }
     await tx.execute(sql`UPDATE pipeline_versions SET is_current = false WHERE is_current`)
     await tx.execute(sql`
       UPDATE pipeline_versions SET is_current = true, activated_at = coalesce(activated_at, now())
        WHERE version = ${version}`)
-    return { version, activated: true }
+    return { version, activated: true, recipes }
   })
 }
 
@@ -167,11 +244,11 @@ export interface MediaEnvOptions {
 export async function createMediaEnv(options: MediaEnvOptions): Promise<MediaEnv> {
   const versions = options.versions ?? (await detectToolVersions())
   const platform = options.platform ?? DEFAULT_PLATFORM_PROFILE
-  const recipes = pipelineRecipes(versions, options.lp, platform)
-  const pipelineVersion =
+  const own = pipelineRecipes(versions, options.lp, platform)
+  const { version: pipelineVersion, recipes } =
     options.activate === false
-      ? pipelineVersionOf(recipes)
-      : (await activatePipelineVersion(options.db, versions, recipes)).version
+      ? { version: pipelineVersionOf(own), recipes: own }
+      : await activatePipelineVersion(options.db, versions, own)
   return {
     db: options.db,
     store: options.store,
