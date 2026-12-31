@@ -17,9 +17,8 @@
 #   proxy       nginx with the built interface (docker-compose.yml)
 #
 # FFmpeg and SVT-AV1 change only after an A/B on the frozen corpus (SPEC §12.0,
-# docs/reference/compression.md). The build below is BtbN's monthly 2026-08-31 build of the
-# same FFmpeg commit as the benchmark's 2026-08-30 build (n8.1.2-50-g1a748fe2cd) with the
-# same SVT-AV1 (v4.2.0-73-gfb0ed7e59); master-profile output was compared bit for bit.
+# docs/reference/compression.md §10.14: masters come out bit for bit as from the build before).
+# Pin the last build of a month: BtbN keeps those for two years, a daily one for two weeks.
 # sharp and libvips move together: a sharp release names the oldest libvips it takes
 # (`config.libvips` in its package.json).
 
@@ -28,8 +27,8 @@ ARG NODE_IMAGE=node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0b
 ARG VIPS_HEADERS="libglib2.0-dev libexpat1-dev libexif-dev libheif-dev libhwy-dev libjpeg62-turbo-dev liblcms2-dev libpng-dev libtiff-dev libwebp-dev"
 
 FROM --platform=linux/amd64 ${NODE_IMAGE} AS ffmpeg
-ARG FFMPEG_URL=https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-08-31-13-27/ffmpeg-n8.1.2-50-g1a748fe2cd-linux64-gpl-8.1.tar.xz
-ARG FFMPEG_SHA256=c733b4b2951e5957e15505f788b2c65a7a41b6da4b289e295852cc38079b4d2b
+ARG FFMPEG_URL=https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-29-12-42/ffmpeg-n9.1-69-g8cae55430e-linux64-gpl-9.1.tar.xz
+ARG FFMPEG_SHA256=ad0c9e2a015ce1643316ed990c4cf0dc1218ef2b5608047697c0fee842bc3f7c
 ADD --checksum=sha256:${FFMPEG_SHA256} ${FFMPEG_URL} /tmp/ffmpeg.tar.xz
 RUN apt-get update \
  && apt-get install -y --no-install-recommends xz-utils \

@@ -2439,9 +2439,9 @@ Dropbox, которую модель ещё не отделила (`exclude.drop
 Kafka, Elasticsearch/Meilisearch, MinIO/S3, Bun, Caddy (отвергнут на пилоте, см.
 `docs/reference/infrastructure.md` §2).
 
-Точные версии закрепляются в `Dockerfile` и lockfile, не здесь; первая сборка — на
-SVT-AV1 4.2.0, как в бенчмарке (CRF между версиями не эквивалентен); смена версии FFmpeg
-или SVT-AV1 — только после A/B на замороженном корпусе (см. `compression.md`).
+Точные версии закрепляются в `Dockerfile` и lockfile, не здесь. CRF между версиями
+SVT-AV1 не эквивалентен, поэтому смена версии FFmpeg или SVT-AV1 — только после A/B на
+замороженном корпусе (см. `compression.md`; последний — §10.14).
 
 **Инструменты разработки.** `tsc` strict, Biome (lint и формат), Vitest; одна команда
 `pnpm check`: типы, lint, тесты, миграции. CI — GitHub Actions на GitHub-hosted

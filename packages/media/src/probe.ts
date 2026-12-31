@@ -238,6 +238,7 @@ export function parseFfprobe(json: FfprobeJson, sizeBytes: number, stderr = ''):
     }
   }
   const tags = { ...(json.format?.tags ?? {}) }
+  if (tags.creation_time) tags.creation_time = tags.creation_time.replace(HEADER_DATE, '')
   return {
     kind: 'video',
     formatName: json.format?.format_name ?? '',
@@ -253,6 +254,13 @@ export function parseFfprobe(json: FfprobeJson, sizeBytes: number, stderr = ''):
     raw: json,
   }
 }
+
+/**
+ * A file written with `use_metadata_tags` has two creation dates: its own one in the movie header
+ * and the material's in the `creation_time` key. Up to FFmpeg 9.0 the key replaced the header,
+ * since 9.1 they come joined, `<header>;<key>`. The key is the one to keep.
+ */
+const HEADER_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.000000Z;/
 
 function isAttachedPicture(s: FfprobeStream): boolean {
   return (s as { disposition?: { attached_pic?: number } }).disposition?.attached_pic === 1

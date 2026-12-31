@@ -164,7 +164,8 @@ export async function audioPacketHashes(
       signal: options.signal,
       niceness: options.niceness,
       onStdoutLine: (line) => {
-        const m = /^(\d+),a,SHA256=([0-9a-f]+)$/.exec(line.trim())
+        // `0,a,SHA256=<hash>` up to FFmpeg 9.0, `0, <bytes>, <hash>` after a header since 9.1.
+        const m = /^(\d+),(?:a,SHA256=| *\d+, *)([0-9a-f]{64})$/.exec(line.trim())
         if (m?.[1] && m[2]) hashes[Number(m[1])] = m[2]
       },
     },

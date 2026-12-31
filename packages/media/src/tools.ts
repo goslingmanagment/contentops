@@ -218,10 +218,10 @@ export function progressParser(
 
 /** Version strings that go into `pipeline_versions` and every recipe digest. */
 export interface ToolVersions {
-  /** `ffmpeg -version` build id, e.g. `n8.1.2-50-g1a748fe2cd-20260831`. */
+  /** `ffmpeg -version` build id, e.g. `n9.1-69-g8cae55430e-20261229`. */
   ffmpeg: string
   ffprobe: string
-  /** Version of the SVT-AV1 library linked into FFmpeg, e.g. `v4.2.0-73-gfb0ed7e59`. */
+  /** Version of the SVT-AV1 library linked into FFmpeg, e.g. `v4.3.1-58-g997cac9cc`. */
   svtav1: string
   libvips: string
   sharp: string
@@ -238,8 +238,8 @@ export interface ToolVersions {
  * the frozen corpus (SPEC §12.0).
  */
 export const PINNED_TOOLS = {
-  ffmpegPrefix: 'n8.1.2-50-g1a748fe2cd-',
-  svtav1: 'v4.2.0-73-gfb0ed7e59',
+  ffmpegPrefix: 'n9.1-69-g8cae55430e-',
+  svtav1: 'v4.3.1-58-g997cac9cc',
   libvips: '8.19.0',
   sharp: '0.35.6',
 } as const

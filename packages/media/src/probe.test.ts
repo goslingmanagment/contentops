@@ -108,6 +108,15 @@ describe('parseFfprobe', () => {
     expect(p.shotTz).toBeNull()
   })
 
+  it("keeps the material's date when FFmpeg 9.1 joins it to the file's", () => {
+    const at = (creation_time: string) =>
+      parseFfprobe({ ...IPHONE_LIKE, format: { duration: '2', tags: { creation_time } } }, 1000)
+    const joined = at('2024-12-30T06:45:53.000000Z;2024-09-10T18:50:49Z')
+    expect(joined.tags.creation_time).toBe('2024-09-10T18:50:49Z')
+    expect(joined.shotAt).toBe('2024-09-10T18:50:49.000Z')
+    expect(at('2024-01-02T03:04:05.000000Z').shotAt).toBe('2024-01-02T03:04:05.000Z')
+  })
+
   it('throws Unreadable without a video stream or a duration', () => {
     expect(() => parseFfprobe({ format: { duration: '1' }, streams: [] }, 10)).toThrow(
       UnreadableMediaError,
