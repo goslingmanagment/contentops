@@ -169,6 +169,12 @@ SSH-туннель. Приложение, PostgreSQL и медиа остают�
   доступ к серверу. Установить [службу](vm/contentops-de-tunnel.service) в
   `/etc/systemd/system/`, затем `systemctl daemon-reload` и
   `systemctl enable --now contentops-de-tunnel`.
+- С 30.12.2026 адрес `agency-de` не открывается из России, поэтому туннель идёт через посредника:
+  дополнение `/etc/systemd/system/contentops-de-tunnel.service.d/agency-way.conf` подставляет в `ssh`
+  скрипт `/usr/local/bin/agency-way`. Он пробует `vpn-ams-private`, потом K.pl, потом прямой путь.
+  Исходники в репозитории OS, `scripts/gengar/pc-tunnel/`: тем же путём ходит туннель Генгара к ПК.
+  Какой путь выбран: `journalctl -u contentops-de-tunnel`. Сам адрес `contentops.gosling-agency.ru`
+  ведёт на `agency-de`, из России он открывается только с VPN.
 - Конфигурация nginx на сервере — `/etc/nginx/sites-available/contentops`, ссылка в
   `sites-enabled`. Certbot продлевает сертификат через webroot `/var/www/letsencrypt`.
   На чистом сервере сначала включить только блок HTTP, выпустить сертификат, затем
